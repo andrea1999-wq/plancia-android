@@ -14,7 +14,7 @@ L'app Android di [Plancia](https://github.com/andrea1999-wq/plancia-windows), il
 - Aggiornamenti firmati da questa pagina: nessun account, nessuna telemetria, niente servizi Google
 
 ## Compilarla da sé
-Su Linux con Node.js 22 o più nuovo, `unzip`, `python3`, [Rust](https://rustup.rs) e, la prima volta, `build-essential perl pkg-config` per i motori VPN:
+Su Linux con Node.js 22 o più nuovo, `python3`, [Rust](https://rustup.rs) e, la prima volta, `build-essential perl pkg-config` per i motori VPN:
 
 ```sh
 git clone --recurse-submodules https://github.com/andrea1999-wq/plancia-android.git && cd plancia-android

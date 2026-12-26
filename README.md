@@ -14,7 +14,7 @@ The Android app of [Plancia](https://github.com/andrea1999-wq/plancia-windows), 
 - Signed updates from this page: no account, no telemetry, no Google services
 
 ## Building your own
-On Linux with Node.js 22 or newer, `unzip`, `python3`, [Rust](https://rustup.rs) and, the first time, `build-essential perl pkg-config` for the VPN engines:
+On Linux with Node.js 22 or newer, `python3`, [Rust](https://rustup.rs) and, the first time, `build-essential perl pkg-config` for the VPN engines:
 
 ```sh
 git clone --recurse-submodules https://github.com/andrea1999-wq/plancia-android.git && cd plancia-android
