@@ -57,6 +57,19 @@ class SchermateTest {
     @After fun chiudi() { if (::a.isInitialized) { a.aperte.toList().forEach { a.togli(it) }; a.finish(); filo.idle() } }
 
     // ---------- prove ----------
+    /** Android vieta la rete dal filo dell'interfaccia, Robolectric no: qui si controlla da quale filo partono tasti e misura, e che restino in ordine. */
+    @Test fun reteFuoriDalFiloPrincipale() {
+        val chi = java.util.Collections.synchronizedList(mutableListOf<Thread>()); val scritto = java.io.ByteArrayOutputStream()
+        val fuori = object : java.io.OutputStream() { override fun write(b: Int) { chi += Thread.currentThread(); synchronized(scritto) { scritto.write(b) } } }
+        val ui = object : Ssh.Ui { override fun known(l: String) = null; override fun trust(l: String, k: String?, n: String) = false; override fun ask(t: String, x: String, l: Array<String>, s: BooleanArray) = null; override fun data(t: String) {}; override fun closed(w: String) {} }
+        fun metti(o: Any, campo: String, v: Any) = o.javaClass.getDeclaredField(campo).run { isAccessible = true; set(o, v) }
+        fun arriva(n: Int) { val fine = System.currentTimeMillis() + 5000; while (synchronized(scritto) { scritto.size() } < n && System.currentTimeMillis() < fine) Thread.sleep(5) }
+        val testo = (0 until 200).joinToString("") { ('a' + it % 26).toString() }
+        val ssh = Ssh(ui, null); metti(ssh, "out", fuori); testo.forEach { ssh.write(it.toString()) }; arriva(200); assertEquals(testo, scritto.toString()); ssh.close(); ssh.write("x"); ssh.resize(90, 30)
+        scritto.reset(); val tel = Telnet(Way(ui, emptyList(), null), "", null); metti(tel, "d", Way.Duct(java.io.ByteArrayInputStream(ByteArray(0)), fuori, null, null))
+        (tel.javaClass.getDeclaredField("mine").run { isAccessible = true; get(tel) as Array<Any?> })[31] = true; tel.resize(90, 30); arriva(9); assertEquals(9, scritto.size()); tel.close()
+        assertFalse("rete dal filo dell'interfaccia", Thread.currentThread() in chi)
+    }
     @Test fun nuovo() { apri(sblocca = false, nuovo = true); assertTrue(c("I tuoi server, anche qui")); coperti(); foto("1-inizio") }
     @Test fun passwordSbagliata() { apri(sblocca = false); coperti(); campi()[0].setText("no"); tocca("Sblocca"); aspetta("errore") { a.archivio.stato == Archivio.Stato.BLOCCATO && scritte().any { "errata" in it || "sbagliata" in it } }; foto("1b-errore") }
     @Test fun elenco() {

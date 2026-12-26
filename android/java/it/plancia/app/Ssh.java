@@ -181,9 +181,12 @@ public final class Ssh implements Shell {
     public void close() { if (c != null) c.disconnect(); }
   }
 
-  public void write(String s) { OutputStream o = out; if (o != null && !closed) try { o.write(s.getBytes(StandardCharsets.UTF_8)); o.flush(); } catch (IOException e) { close(); } }
-  public void resize(int cols, int rows) { Channel s = shell; if (s == null || cols < 2 || rows < 1) return; if (s instanceof ChannelShell) ((ChannelShell) s).setPtySize(cols, rows, 0, 0); else ((ChannelExec) s).setPtySize(cols, rows, 0, 0); }
-  public void close() { closed = true; List<Session> l; synchronized (this) { l = new ArrayList<>(sessions); } Collections.reverse(l); Channel sh = shell; if (sh != null) sh.disconnect(); for (Session s : l) s.disconnect(); way.close(); }
+  /** Tasti e misura partono da un filo loro, in ordine: Android vieta la rete dal filo dell'interfaccia. */
+  private final java.util.concurrent.ExecutorService hand = java.util.concurrent.Executors.newSingleThreadExecutor();
+  private void later(Runnable r) { try { hand.execute(r); } catch (java.util.concurrent.RejectedExecutionException e) { /* chiusa nel frattempo */ } }
+  public void write(String s) { OutputStream o = out; if (o != null && !closed) later(() -> { try { o.write(s.getBytes(StandardCharsets.UTF_8)); o.flush(); } catch (IOException e) { close(); } }); }
+  public void resize(int cols, int rows) { Channel s = shell; if (s == null || closed || cols < 2 || rows < 1) return; later(() -> { if (s instanceof ChannelShell) ((ChannelShell) s).setPtySize(cols, rows, 0, 0); else ((ChannelExec) s).setPtySize(cols, rows, 0, 0); }); }
+  public void close() { closed = true; hand.shutdown(); List<Session> l; synchronized (this) { l = new ArrayList<>(sessions); } Collections.reverse(l); Channel sh = shell; if (sh != null) sh.disconnect(); for (Session s : l) s.disconnect(); way.close(); }
 
   private String explain(Exception e, List<Hop> hops) {
     StringBuilder all = new StringBuilder(); for (Throwable t = e; t != null; t = t.getCause()) { if (t instanceof Way.Trouble) return t.getMessage(); all.append(t.getClass().getSimpleName()).append(' ').append(t.getMessage()).append('\n'); }

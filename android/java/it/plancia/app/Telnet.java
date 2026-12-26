@@ -81,6 +81,6 @@ public final class Telnet implements Shell {
     if (d == null || closed) return; ByteArrayOutputStream wire = new ByteArrayOutputStream(), shown = new ByteArrayOutputStream(); synchronized (this) { output(s.getBytes(StandardCharsets.UTF_8), wire, shown); }
     try { send(wire.toByteArray()); if (shown.size() > 0) ui.data(new String(shown.toByteArray(), StandardCharsets.UTF_8)); } catch (IOException e) { close(); } catch (InterruptedException e) { /* in chiusura */ }
   }
-  public void resize(int c, int r) { if (c < 2 || r < 1) return; ByteArrayOutputStream o = new ByteArrayOutputStream(); synchronized (this) { cols = c; rows = r; if (on(mine, NAWS)) naws(o); } if (d != null && !closed) try { send(o.toByteArray()); } catch (IOException e) { close(); } }
+  public void resize(int c, int r) { if (c < 2 || r < 1) return; ByteArrayOutputStream o = new ByteArrayOutputStream(); synchronized (this) { cols = c; rows = r; if (on(mine, NAWS)) naws(o); } if (d != null && !closed) try { hand.execute(() -> { try { send(o.toByteArray()); } catch (IOException e) { close(); } }); } catch (RejectedExecutionException e) { /* chiuso nel frattempo */ } }
   public void close() { closed = true; hand.shutdown(); way.close(); }
 }
