@@ -15,6 +15,13 @@ jobs:
       - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5
         with: { node-version: 22, cache: npm }
       - run: npm ci --ignore-scripts && rustup target add aarch64-linux-android
+      # Strumenti e motori VPN: si rifanno solo quando cambiano le loro ricette.
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            android/strumenti
+            ~/.cache/plancia-ndk
+          key: strumenti-${{ hashFiles('scripts/strumenti.mjs', 'android/vpn/**', 'android/prove/librerie.txt') }}
       - run: node scripts/strumenti.mjs android prove
       - run: cargo build --release --locked
         working-directory: motore/android
