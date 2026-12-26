@@ -1,0 +1,17 @@
+{
+  "name": "plancia-android",
+  "productName": "Plancia",
+  "version": "0.7.0",
+  "description": "Client SSH, SFTP e desktop remoto con Claude Code e Codex integrati",
+  "author": "Plancia",
+  "private": true,
+  "overrides": {},
+  "scripts": {
+    "android": "node scripts/android.mjs",
+    "strumenti": "node scripts/strumenti.mjs",
+    "test:android": "android/prove/prova.sh"
+  },
+  "devDependencies": {
+    "@novnc/novnc": "1.7.0"
+  }
+}

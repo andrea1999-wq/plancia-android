@@ -1,0 +1,58 @@
+// Scarica ciò che non sta nel repository, controllando le impronte. Uso: node scripts/strumenti.mjs [windows] [linux] [android] [prove] [jar] [firma]
+import { execFileSync } from 'node:child_process'
+import { createHash } from 'node:crypto'
+import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { resolve } from 'node:path'
+const JARS = [
+  ['com/github/mwiede/jsch/2.28.9/jsch-2.28.9.jar', 'c474d2eaebc8b7d9ff019d9bec37ede5d8d9a102ceae5fcec39b79cee0402c98'], ['org/bouncycastle/bcprov-jdk18on/1.87/bcprov-jdk18on-1.87.jar', '12d2d3dd82a9ec15e92ec7c7943ee64f6097c6dc12c07e984f1693b77565b9aa'],
+  ['org/bouncycastle/bctls-jdk18on/1.87/bctls-jdk18on-1.87.jar', '63319e1721859d4c97b11489457aae7823a4f88d70e49ac92058ebae04183ec7'], ['org/bouncycastle/bcutil-jdk18on/1.87/bcutil-jdk18on-1.87.jar', 'af46dd381553fdc466cd0c18f8bf2144c7dbcb7337eee3e16cab15e96613ddf0'],
+]
+const want = process.argv.slice(2), all = !want.length
+async function get(url, algo, sum, file) {
+  if (existsSync(file)) return
+  let r; for (let i = 0; i < 4; i++) { r = await fetch(url).catch(e => ({ status: e.message })); if (r.ok) break; await new Promise(f => setTimeout(f, 3000 * (i + 1))) }
+  if (!r.ok) throw new Error(`Scaricamento non riuscito (${r.status}): ${url}`)
+  const b = Buffer.from(await r.arrayBuffer()); if (createHash(algo).update(b).digest('hex') !== sum) throw new Error('Impronta errata: ' + url)
+  writeFileSync(file, b); console.log('ok', file)
+}
+// Go: sta in android/strumenti, serve alla VPN del telefono e a wireproxy.
+const T = 'android/strumenti', D = resolve(T)
+async function go(cwd, os, arch, out, pkg, ld = '') {
+  const win = process.platform === 'win32'; mkdirSync(T, { recursive: true })
+  if (win) await get('https://go.dev/dl/go1.27.5.windows-amd64.zip', 'sha256', 'd32fac0b088b92c35df5c230fd5e8a71f3b68c5196c5c53dd349cbcb989e1847', T + '/go.tgz')
+  else await get('https://go.dev/dl/go1.27.5.linux-amd64.tar.gz', 'sha256', '174b28eaedab04ef98bf14ee72d24122d14f66fcde618c76028b61d9f88fff91', T + '/go.tgz')
+  if (!existsSync(T + '/go/bin')) execFileSync('tar', ['-xf', 'go.tgz'], { cwd: T })
+  execFileSync(`${D}/go/bin/go${win ? '.exe' : ''}`, ['build', '-trimpath', '-ldflags', '-s -w -buildid=' + ld, '-o', resolve(out), pkg], { cwd, stdio: 'inherit', env: { ...process.env, GOPATH: resolve(T, 'gomod'), GOCACHE: resolve(T, 'gocache'), GOTOOLCHAIN: 'local', GOFLAGS: '-modcacherw', CGO_ENABLED: '0', GOOS: os, GOARCH: arch } })
+}
+// wireproxy: codice originale degli autori, compilato qui con Go e librerie aggiornate (wireproxy/go.mod, impronte in go.sum). I programmi già pronti degli autori restano indietro con le correzioni.
+async function wireproxy(os, dir) {
+  const v = /windtf\/wireproxy (v\S+)/.exec(readFileSync('wireproxy/go.mod', 'utf8'))[1]; mkdirSync(dir, { recursive: true })
+  await go('wireproxy', os, 'amd64', `${dir}/wireproxy${os === 'windows' ? '.exe' : ''}`, 'github.com/windtf/wireproxy/cmd/wireproxy', ` -X main.version=${v}`); writeFileSync(dir + '/LICENSE', readFileSync(`${T}/gomod/pkg/mod/github.com/windtf/wireproxy@${v}/LICENSE`)); console.log('ok', dir)
+}
+const ci = f => existsSync(f)
+if ((all && ci('wireproxy')) || want.includes('windows')) await wireproxy('windows', 'build/wireproxy')
+if ((all && ci('wireproxy')) || want.includes('linux')) await wireproxy('linux', 'build/linux/wireproxy')
+if ((all && ci('src-tauri')) || want.includes('firma')) { mkdirSync('build/strumenti', { recursive: true }); await get('https://github.com/ebourg/jsign/releases/download/7.4/jsign-7.4.jar', 'sha256', '2abf2ade9ea322acc2d60c24794eadc465ff9380938fca4c932d09e0b25f1c28', 'build/strumenti/jsign-7.4.jar') }
+const tel = all && ci('android')
+if (tel || want.includes('android') || want.includes('jar')) { mkdirSync(T + '/jdk', { recursive: true }); for (const [p, sum] of JARS) await get('https://repo.maven.apache.org/maven2/' + p, 'sha256', sum, `${T}/${p.split('/').pop()}`) }
+if (tel || want.includes('android')) {
+  const G = 'https://dl.google.com/android/repository'
+  await get(`${G}/platform-36_r02.zip`, 'sha1', '2c1a80dd4d9f7d0e6dd336ec603d9b5c55a6f576', T + '/platform.zip'); await get(`${G}/build-tools_r36_linux.zip`, 'sha1', 'b0b6376977657e8ad9b969bacf4093601da2c6fb', T + '/bt.zip')
+  if (!existsSync(T + '/bt/aapt2')) execFileSync('sh', ['-c', `cd ${T} && unzip -qoj platform.zip '*/android.jar' && unzip -qo bt.zip && mv android-*/ bt`]); for (const f of ['aapt2', 'zipalign']) chmodSync(`${T}/bt/${f}`, 0o755)
+  if (!existsSync(T + '/jdk/bin/java')) { await get('https://github.com/adoptium/temurin21-binaries/releases/download/jdk-21.0.13.1%2B2/OpenJDK21U-jdk_x64_linux_hotspot_21.0.13.1_2.tar.gz', 'sha256', 'bb8a93f9ae6e7a693b2b721e85dbeff26ae1a77447985a8d7afcdd9c7cf6222e', T + '/jdk.tgz'); execFileSync('tar', ['xzf', T + '/jdk.tgz', '-C', T + '/jdk', '--strip-components=1']) }
+  if (!existsSync(T + '/kotlinc/build.txt')) { await get('https://github.com/JetBrains/kotlin/releases/download/v2.5.0/kotlin-compiler-2.5.0.zip', 'sha256', 'eed3e0c994d7588d27f74e80c5623a97118006d78ed2c5bb756af97903815a27', T + '/kotlinc.zip'); execFileSync('unzip', ['-qo', 'kotlinc.zip'], { cwd: T }) }
+  // Motore VPN: si compila dal nostro codice, con moduli fissati da go.sum.
+  if (!existsSync(T + '/libopenvpn.so')) execFileSync('bash', ['android/vpn/openvpn.sh'], { stdio: 'inherit' })
+  if (!existsSync(T + '/libvpn.so')) {
+    const V = 'android/vpn'; await go(V, 'linux', 'amd64', T + '/vpn-linux', '.'); await go(V, 'linux', 'amd64', T + '/rete-prova', './prova'); await go(V, 'android', 'arm64', T + '/libvpn.so', '.')
+  }
+}
+// Robolectric e le sue librerie, per android/prove/prova.sh.
+if (want.includes('prove')) {
+  const R = T + '/robolectric', lista = []; for (const d of ['jar', 'lib']) mkdirSync(`${R}/${d}`, { recursive: true })
+  for (const r of readFileSync('android/prove/librerie.txt', 'utf8').trim().split('\n')) {
+    const [sum, url] = r.split(' '), n = url.split('/').pop(), sistema = n.startsWith('android-all-'), f = `${R}/${sistema ? 'jar' : 'lib'}/${n}`; await get(url, 'sha256', sum, f); if (sistema) continue
+    if (n.endsWith('.aar')) { const j = f.replace(/aar$/, 'jar'); if (!existsSync(j)) writeFileSync(j, execFileSync('unzip', ['-p', f, 'classes.jar'], { maxBuffer: 1 << 28 })); lista.push(resolve(j)) } else lista.push(resolve(f))
+  }
+  writeFileSync(R + '/lista.txt', lista.join('\n') + '\n')
+}

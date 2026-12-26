@@ -1,0 +1,60 @@
+name: Prove
+# A ogni modifica: prove senza telefono e compilazione. A mano anche l'APK in un emulatore e il desktop remoto contro un Windows vero.
+on:
+  push: { branches: [main] }
+  pull_request:
+  workflow_dispatch:
+permissions: { contents: read }
+jobs:
+  prove:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with: { persist-credentials: false, submodules: true }
+      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5
+        with: { node-version: 22, cache: npm }
+      - run: npm ci --ignore-scripts && rustup target add aarch64-linux-android
+      - run: node scripts/strumenti.mjs android prove
+      - run: cargo build --release --locked
+        working-directory: motore/android
+      - run: sudo mkdir -p /run/sshd && android/prove/prova.sh
+      # Chiave usa e getta: questo APK serve per la prova, non per l'installazione.
+      - run: node scripts/android.mjs
+        env: { CI: "" }
+      - name: Emulatore
+        if: github.event_name == 'workflow_dispatch'
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm.rules
+          sudo udevadm control --reload-rules && sudo udevadm trigger --name-match=kvm
+          sudo apt-get install -y -qq xrdp > /dev/null; sudo systemctl start xrdp || sudo service xrdp start; sleep 2; ss -ltn | grep 3389
+          export ANDROID_AVD_HOME="$HOME/.android/avd"; mkdir -p "$ANDROID_AVD_HOME"; B="$ANDROID_HOME/cmdline-tools/latest/bin"; I='system-images;android-35;google_apis;x86_64'
+          yes | "$B/sdkmanager" --install "$I" emulator platform-tools > /dev/null; echo no | "$B/avdmanager" create avd -n p -k "$I" -d pixel_6
+          "$ANDROID_HOME/emulator/emulator" -avd p -no-window -no-audio -no-boot-anim -no-snapshot -gpu swiftshader_indirect -memory 3072 > /tmp/emu.log 2>&1 &
+          export PATH="$ANDROID_HOME/platform-tools:$PATH"; timeout 400 adb wait-for-device shell 'while [ "$(getprop sys.boot_completed)" != 1 ]; do sleep 2; done'; sleep 15
+          for a in window_animation_scale transition_animation_scale animator_duration_scale; do adb shell settings put global $a 0; done
+          node android/prove/emulatore.mjs uscita/Plancia-*.apk
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        if: always() && github.event_name == 'workflow_dispatch'
+        with: { name: schermate, path: uscita/schermate, retention-days: 7 }
+  desktop:
+    if: github.event_name == 'workflow_dispatch'
+    runs-on: windows-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with: { persist-credentials: false }
+      - name: Utente di prova per il desktop remoto
+        shell: pwsh
+        run: |
+          $p = -join ((48..57) + (65..90) + (97..122) | Get-Random -Count 20 | % { [char]$_ }) + 'a1!'; "::add-mask::$p"
+          New-LocalUser provardp -Password (ConvertTo-SecureString $p -AsPlainText -Force) | Out-Null; Add-LocalGroupMember Administrators provardp
+          $t = 'HKLM:\SYSTEM\CurrentControlSet\Control\Terminal Server'; Set-ItemProperty $t fDenyTSConnections 0; Set-ItemProperty "$t\WinStations\RDP-Tcp" UserAuthentication 1; Set-ItemProperty "$t\WinStations\RDP-Tcp" SecurityLayer 2
+          Set-Service TermService -StartupType Manual; Start-Service TermService; Start-Sleep 5; Get-NetTCPConnection -LocalPort 3389 -State Listen | Format-Table LocalAddress, LocalPort
+          "RDP_USER=provardp" >> $env:GITHUB_ENV; "RDP_PASS=$p" >> $env:GITHUB_ENV
+      - name: Desktop remoto del telefono contro Windows vero
+        shell: pwsh
+        run: |
+          node scripts/strumenti.mjs jar; if ($LASTEXITCODE) { exit 1 }; $j = "$env:JAVA_HOME_21_X64\bin"; $cp = (Get-ChildItem android/strumenti/*.jar).FullName -join ';'
+          & "$j\javac" -encoding UTF-8 -cp $cp -d dist-test/java (Get-ChildItem android/java/it/plancia/app/*.java -Exclude KeepAlive.java, Finger.java, Update.java).FullName test/RdpProva.java; if ($LASTEXITCODE) { exit 1 }
+          & "$j\java" -cp "dist-test/java;$cp" RdpProva 127.0.0.1 3389; exit $LASTEXITCODE
