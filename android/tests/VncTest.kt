@@ -33,7 +33,7 @@ class VncTest {
         assumeTrue(porte != null); T.words = emptyMap(); val u = porte!!.getString("utente"); val p = porte.getString("password"); val f = porte.getJSONObject("finti")
         for (t in f.keys()) {
             val x = Filo(f.getInt(t), u, p).apri(); x.aspetta("schermo con accesso $t") { x.i.larga == 64 && x.i.colore(39, 29) == colore(39, 9) }
-            for (y in 0 until 10) for (c in 0 until 40) assertEquals("sfumatura $c,$y", colore(c, y), x.i.colore(c, y + 20)); if (t == "6") { Thread.sleep(80); assertTrue("impronta come noVNC", x.chiave in File(porte.getString("impronte")).readText().lines()) }; x.s.close()
+            for (y in 0 until 10) for (c in 0 until 40) assertEquals("sfumatura $c,$y", colore(c, y), x.i.colore(c, y + 20)); if (t == "6") { val righe = { File(porte.getString("impronte")).takeIf { it.exists() }?.readText().orEmpty().lines() }; for (i in 0 until 100) if (x.chiave in righe()) break else Thread.sleep(50); assertTrue("impronta come noVNC", x.chiave in righe()) }; x.s.close()
             val e = assertThrows(Vnc.Errore::class.java) { Filo(f.getInt(t), u, "sbagliata").apri() }; assertTrue(e.message, e.message!!.contains("chi va là"))
             // Quello che manca si chiede, e solo quello.
             var chiesto: Boolean? = null; Filo(f.getInt(t), if (t == "2") "" else u, null, { chiesto = it; "" to p }).apri().s.close(); assertEquals("chiede l'utente con $t", t != "2", chiesto); assertThrows(Vnc.Errore::class.java) { Filo(f.getInt(t), "", null).apri() }
