@@ -6,7 +6,7 @@ import java.util.Base64
 import kotlin.math.*
 import org.json.*
 
-/** Lo stato di un server: stesso script e stesse regole di src-tauri/src/mon.rs e src/shared/stato.ts. */
+/** Lo stato di un server: stesso script e stesse regole di src-tauri/src/mon.rs e src/shared/status.ts. */
 class Statistica(val host: String, val os: String, val kernel: String, val modello: String, val virt: String, val su: Double, val carico: List<Double>?, val cpu: Double, val core: List<Double>, val mem: Uso, val swap: Uso, val rete: Rete, val reti: List<Rete>, val legge: Double, val scrive: Double, val gradi: Double?, val calore: List<Calore>, val dischi: List<Disco>, val gpu: List<Gpu>, val top: List<Processo>, val grossi: List<Processo>) {
     class Rete(val nome: String, val giu: Double, val su: Double)
     class Calore(val nome: String, val etichetta: String, val c: Double, val modello: String)

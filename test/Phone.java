@@ -6,8 +6,8 @@ import java.nio.file.Paths;
 import java.util.*;
 import java.util.concurrent.*;
 
-/** Parte Java del telefono contro server veri, avviati da test/telefono.cjs. */
-public class Telefono {
+/** Parte Java del telefono contro server veri, avviati da test/phone.cjs. */
+public class Phone {
   static int trusted, asked; static final Map<String, String> known = new ConcurrentHashMap<>(); static volatile String via; static boolean yes = true; static final Deque<String[]> answers = new ConcurrentLinkedDeque<>(); static volatile String title = "";
   static class U implements Ssh.Ui {
     final StringBuffer text = new StringBuffer(); final CompletableFuture<String> end = new CompletableFuture<>();
@@ -48,7 +48,7 @@ public class Telefono {
     o = s.exec("head -c 6000000 /dev/zero | tr '\\0' a\n", 30); check(o.code == 0 && o.out.length() == 4 << 20, "uscita tagliata " + o.out.length()); check(fails(() -> s.exec("sleep 30\n", 5)).startsWith("Il server non ha ancora risposto"), "attesa");
     List<Future<Ssh.Out>> many = new ArrayList<>(); ExecutorService x = Executors.newCachedThreadPool(); for (int i = 0; i < 5; i++) { final int n = i; many.add(x.submit(() -> s.exec("sleep 1; echo n" + n + "\n", 20))); } for (int i = 0; i < 5; i++) check(many.get(i).get().out.equals("n" + i + "\n"), "insieme " + i); x.shutdown();
     StringBuffer t = new StringBuffer(); CompletableFuture<Boolean> end = new CompletableFuture<>(); Ssh.Lines l = new Ssh.Lines() { public void text(String v) { check(v.endsWith("\n"), "riga a metà"); t.append(v); } public void end() { end.complete(true); } };
-    Closeable c = s.follow("sh", new String(java.nio.file.Files.readAllBytes(Paths.get("motore/dati/linux.sh")), StandardCharsets.UTF_8) + "\nbase < /dev/null\n", l); until(() -> t.toString().split("@@end\n", -1).length > 2, "due letture"); check(t.toString().startsWith("@@info\nhost="), t.toString()); c.close(); check(end.get(5, TimeUnit.SECONDS), "chiusa");
+    Closeable c = s.follow("sh", new String(java.nio.file.Files.readAllBytes(Paths.get("engine/data/linux.sh")), StandardCharsets.UTF_8) + "\nbase < /dev/null\n", l); until(() -> t.toString().split("@@end\n", -1).length > 2, "due letture"); check(t.toString().startsWith("@@info\nhost="), t.toString()); c.close(); check(end.get(5, TimeUnit.SECONDS), "chiusa");
     CompletableFuture<Boolean> done = new CompletableFuture<>(); StringBuffer z = new StringBuffer(); s.follow("printf 'à\\nb\\nresto'", null, new Ssh.Lines() { public void text(String v) { z.append(v); } public void end() { done.complete(true); } }); check(done.get(5, TimeUnit.SECONDS) && z.toString().equals("à\nb\n"), "finita da sola " + z);
     s.write("echo z$((6*7))\r"); until(() -> u.text.toString().contains("z42"), "il terminale va ancora"); CompletableFuture<Boolean> cut = new CompletableFuture<>(); s.follow("sleep 60", null, new Ssh.Lines() { public void text(String v) { } public void end() { cut.complete(true); } }); s.close(); check(cut.get(5, TimeUnit.SECONDS), "chiusa con la scheda"); check(u.end.get(5, TimeUnit.SECONDS) != null, "fine"); ok("comandi fuori dal terminale: esito, errori, attesa massima, letture continue");
     U k = new U(); Ssh in = new Ssh(k, null); new Thread(() -> in.run(Arrays.asList(hop("127.0.0.1", 22942, key)), "sh -c 'echo \"dentro però\"; tty; stty size; read -r a; stty size; echo \"[$a]\"'", 91, 33, () -> { })).start(); until(() -> k.text.toString().contains("33 91"), "misura " + k.text); check(k.text.toString().contains("dentro però") && k.text.toString().contains("/dev/pts/"), "terminale vero " + k.text); in.resize(100, 40); Thread.sleep(200); in.write("ciao\r"); until(() -> k.text.toString().contains("[ciao]"), "risposta " + k.text); check(k.text.toString().contains("40 100"), "misura nuova " + k.text); check(k.end.get(5, TimeUnit.SECONDS).equals("Sessione terminata"), "fine"); ok("terminale che parte da un comando");

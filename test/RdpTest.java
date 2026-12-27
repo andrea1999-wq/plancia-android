@@ -2,8 +2,8 @@ import it.plancia.app.*;
 import java.nio.charset.StandardCharsets;
 import java.util.*;
 
-/** Motore RDP del telefono contro un Windows vero: TLS di Windows, poi primo scambio NLA. Uso: java RdpProva host porta */
-public class RdpProva {
+/** Motore RDP del telefono contro un Windows vero: TLS di Windows, poi primo scambio NLA. Uso: java RdpTest host porta */
+public class RdpTest {
   public static void main(String[] a) throws Exception {
     Rdp r = new Rdp(new Ssh.Ui() {
       public String known(String l) { return null; }

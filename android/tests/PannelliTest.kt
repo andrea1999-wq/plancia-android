@@ -8,7 +8,7 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 
-/** Gli stessi comandi e le stesse letture del PC: i casi li prepara android/prove/casi.mjs da src/shared/pannelli.ts. */
+/** Gli stessi comandi e le stesse letture del PC: i casi li prepara android/tests/cases.mjs da src/shared/panels.ts. */
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35])
 class PannelliTest {

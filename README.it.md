@@ -22,9 +22,9 @@ rustup target add aarch64-linux-android
 node scripts/strumenti.mjs android        # piattaforma Android, Kotlin, Java, NDK e motori VPN, controllati con l'impronta
 node scripts/android.mjs                  # uscita/Plancia-….apk, senza Gradle
 ```
-La prima compilazione crea una chiave di firma in `android/firma/`, che git ignora: tienila al sicuro, senza gli aggiornamenti non si installano sopra la versione vecchia. Gli aggiornamenti arrivano dalla pagina scritta in `android/canale.json`: metti la tua con la tua chiave pubblica, o lascia vuoto `indirizzo` per non averne.
+La prima compilazione crea una chiave di firma in `android/firma/`, che git ignora: tienila al sicuro, senza gli aggiornamenti non si installano sopra la versione vecchia. Gli aggiornamenti arrivano dalla pagina scritta in `android/channel.json`: metti la tua con la tua chiave pubblica, o lascia vuoto `indirizzo` per non averne.
 
-Prove, senza telefono: `npm ci && node scripts/strumenti.mjs prove && (cd motore/android && cargo build --release) && android/prove/prova.sh`
+Prove, senza telefono: `npm ci && node scripts/strumenti.mjs prove && (cd engine/android && cargo build --release) && android/tests/test.sh`
 
 ## Da sapere
 - Seriale, WSL, XDMCP e RSH ci sono solo sul PC; le sessioni Mosh si aprono come SSH.

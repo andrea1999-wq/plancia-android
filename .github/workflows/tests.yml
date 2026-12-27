@@ -21,11 +21,11 @@ jobs:
           path: |
             android/strumenti
             ~/.cache/plancia-ndk
-          key: strumenti-${{ hashFiles('scripts/strumenti.mjs', 'android/vpn/**', 'android/prove/librerie.txt') }}
+          key: strumenti-${{ hashFiles('scripts/strumenti.mjs', 'android/vpn/**', 'android/tests/libraries.txt') }}
       - run: node scripts/strumenti.mjs android prove
       - run: cargo build --release --locked
-        working-directory: motore/android
-      - run: sudo mkdir -p /run/sshd && android/prove/prova.sh
+        working-directory: engine/android
+      - run: sudo mkdir -p /run/sshd && android/tests/test.sh
       # Chiave usa e getta: questo APK serve per la prova, non per l'installazione.
       - run: node scripts/android.mjs
         env: { CI: "" }
@@ -40,7 +40,7 @@ jobs:
           "$ANDROID_HOME/emulator/emulator" -avd p -no-window -no-audio -no-boot-anim -no-snapshot -gpu swiftshader_indirect -memory 3072 > /tmp/emu.log 2>&1 &
           export PATH="$ANDROID_HOME/platform-tools:$PATH"; timeout 400 adb wait-for-device shell 'while [ "$(getprop sys.boot_completed)" != 1 ]; do sleep 2; done'; sleep 15
           for a in window_animation_scale transition_animation_scale animator_duration_scale; do adb shell settings put global $a 0; done
-          node android/prove/emulatore.mjs uscita/Plancia-*.apk
+          node android/tests/emulator.mjs uscita/Plancia-*.apk
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         if: always() && github.event_name == 'workflow_dispatch'
         with: { name: schermate, path: uscita/schermate, retention-days: 7 }
@@ -63,5 +63,5 @@ jobs:
         shell: pwsh
         run: |
           node scripts/strumenti.mjs jar; if ($LASTEXITCODE) { exit 1 }; $j = "$env:JAVA_HOME_21_X64\bin"; $cp = (Get-ChildItem android/strumenti/*.jar).FullName -join ';'
-          & "$j\javac" -encoding UTF-8 -cp $cp -d dist-test/java (Get-ChildItem android/java/it/plancia/app/*.java -Exclude KeepAlive.java, Finger.java, Update.java).FullName test/RdpProva.java; if ($LASTEXITCODE) { exit 1 }
-          & "$j\java" -cp "dist-test/java;$cp" RdpProva 127.0.0.1 3389; exit $LASTEXITCODE
+          & "$j\javac" -encoding UTF-8 -cp $cp -d dist-test/java (Get-ChildItem android/java/it/plancia/app/*.java -Exclude KeepAlive.java, Finger.java, Update.java).FullName test/RdpTest.java; if ($LASTEXITCODE) { exit 1 }
+          & "$j\java" -cp "dist-test/java;$cp" RdpTest 127.0.0.1 3389; exit $LASTEXITCODE

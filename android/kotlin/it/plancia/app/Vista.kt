@@ -17,7 +17,7 @@ object Colori {
     const val LINEA = 0x17FFFFFF; const val VELO = 0x12FFFFFF; const val SCELTO = 0x1AFFFFFF
     const val TESTO = 0xFFDDE2EE.toInt(); const val TENUE = 0xFF939CB0.toInt(); const val ACCENTO = 0xFF7CC4FF.toInt(); const val SU_ACCENTO = 0xFF08131F.toInt()
     const val OK = 0xFF7FD99A.toInt(); const val ATTENTO = 0xFFF0C674.toInt(); const val MALE = 0xFFFF7A85.toInt(); const val SU_MALE = 0xFF1D0508.toInt()
-    /** Colori dei gruppi (src/shared/colori.ts). Nell'archivio va solo il nome. */
+    /** Colori dei gruppi (src/shared/colors.ts). Nell'archivio va solo il nome. */
     private val GRUPPI = mapOf("rosso" to 0xFFE5484D, "arancio" to 0xFFEE7A2F, "giallo" to 0xFFCF9A12, "verde" to 0xFF3FA45B, "acqua" to 0xFF17A2A6, "blu" to 0xFF3E7BFA, "viola" to 0xFF8E5CF0, "rosa" to 0xFFDC4F9B)
     /** Tinta di un gruppo: la sua o quella del gruppo che lo contiene. */
     fun gruppo(a: Archivio, cartella: String): Int? {

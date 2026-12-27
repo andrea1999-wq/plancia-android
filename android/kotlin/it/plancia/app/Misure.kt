@@ -9,7 +9,7 @@ import java.text.*
 import java.util.*
 import kotlin.math.*
 
-/** Numeri scritti come sul PC (src/ui/vista.tsx). */
+/** Numeri scritti come sul PC (src/ui/view.tsx). */
 object Numeri {
     private val lingua get() = Locale.forLanguageTag(when { T.words.isEmpty() -> "it"; T.r("Annulla") == "Abbrechen" -> "de"; else -> "en" })
     fun num(n: Double, d: Int = 0): String = NumberFormat.getInstance(lingua).apply { maximumFractionDigits = d; roundingMode = java.math.RoundingMode.HALF_UP }.format(n)

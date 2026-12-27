@@ -8,7 +8,7 @@ enum class Livello(val colore: Int) { BENE(Colori.TENUE), ATTENTO(Colori.ATTENTO
 class Azione(val cmd: String, val script: String, val titolo: String? = null, val testo: String = "", val ok: String = "", val pericolo: Boolean = false, val secondi: Int = 30)
 class Uso(val usato: Double, val totale: Double) { val parte get() = if (totale > 0) 100 * usato / totale else 0.0 }
 
-/** Macchine Proxmox, container e dischi: gli stessi comandi e le stesse regole di src/shared/pannelli.ts. Girano nella connessione SSH già aperta: sul server non si installa niente. */
+/** Macchine Proxmox, container e dischi: gli stessi comandi e le stesse regole di src/shared/panels.ts. Girano nella connessione SSH già aperta: sul server non si installa niente. */
 object Pannelli {
     /** Un testo qualunque come parola sola per `sh`. */
     fun parola(s: String) = "'" + s.replace("'", "'\\''") + "'"

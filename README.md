@@ -22,9 +22,9 @@ rustup target add aarch64-linux-android
 node scripts/strumenti.mjs android        # Android platform, Kotlin, Java, NDK and VPN engines, checked by hash
 node scripts/android.mjs                  # uscita/Plancia-….apk, without Gradle
 ```
-The first build creates a signing key in `android/firma/`, which git ignores: keep it safe, without it updates can't be installed over the old version. Updates come from the page in `android/canale.json`: write yours there with your public key, or leave `indirizzo` empty for none.
+The first build creates a signing key in `android/firma/`, which git ignores: keep it safe, without it updates can't be installed over the old version. Updates come from the page in `android/channel.json`: write yours there with your public key, or leave `indirizzo` empty for none.
 
-Tests, without a phone: `npm ci && node scripts/strumenti.mjs prove && (cd motore/android && cargo build --release) && android/prove/prova.sh`
+Tests, without a phone: `npm ci && node scripts/strumenti.mjs prove && (cd engine/android && cargo build --release) && android/tests/test.sh`
 
 ## Good to know
 - Serial, WSL, XDMCP and RSH exist only on the PC; Mosh sessions open as SSH.

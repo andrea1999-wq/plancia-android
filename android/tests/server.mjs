@@ -1,4 +1,4 @@
-// Server per provare l'app. Uso: node android/prove/server.mjs comando…  (il comando trova in PLANCIA_SERVER le porte).
+// Server per provare l'app. Uso: node android/tests/server.mjs comando…  (il comando trova in PLANCIA_SERVER le porte).
 // SSH: un sshd vero, solo su questo PC e con una chiave fatta apposta, se c'è /usr/sbin/sshd.
 // VNC finto: gli accessi che TigerVNC non ha (RA2, Apple, MS-Logon II) e le codifiche rare, con le cifrature di noVNC. VNC vero: Xtigervnc, se PLANCIA_TIGERVNC dice dove sta.
 import net from 'node:net'; import crypto from 'node:crypto'; import zlib from 'node:zlib'; import { execFileSync, spawn } from 'node:child_process'; import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'; import { tmpdir } from 'node:os'; import { join } from 'node:path'

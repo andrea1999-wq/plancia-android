@@ -6,7 +6,7 @@ import org.json.JSONObject
 /** Password principale sbagliata: chi la chiede lo distingue dagli altri errori. */
 class PasswordErrata(m: String) : Exception(m)
 
-/** Il motore comune in Rust (motore/): archivio cifrato, unione, rischio dei comandi, terminale e desktop remoto. */
+/** Il motore comune in Rust (engine/): archivio cifrato, unione, rischio dei comandi, terminale e desktop remoto. */
 object Motore {
     init { System.loadLibrary("motore") }
     @JvmStatic external fun chiedi(q: ByteArray): ByteArray

@@ -9,7 +9,7 @@
   "scripts": {
     "android": "node scripts/android.mjs",
     "strumenti": "node scripts/strumenti.mjs",
-    "test:android": "android/prove/prova.sh"
+    "test:android": "android/tests/test.sh"
   },
   "devDependencies": {
     "@novnc/novnc": "1.7.0"
