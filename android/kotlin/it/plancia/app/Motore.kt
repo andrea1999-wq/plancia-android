@@ -49,6 +49,8 @@ object Motore {
     fun rischio(comando: String) = (fai("rischio", "comando" to comando) as JSONObject).getString("rischio")
     /** Profilo WireGuard già controllato, nella forma che vuole il motore VPN; e se ha un DNS suo. */
     fun wireguard(profilo: String): Pair<String, Boolean> { val o = fai("wireguard", "profilo" to profilo) as JSONObject; return o.getString("motore") to o.getBoolean("dns") }
+    /** Righe per il motore Headscale, già controllate. */
+    fun headscale(server: String, segreto: String, chiave: String, telefono: String) = fai("headscale", "server" to server, "segreto" to segreto, "chiave" to chiave, "telefono" to telefono) as String
     private fun voci(a: Any) = (a as JSONArray).let { l -> List(l.length()) { l.getJSONObject(it) } }
 }
 

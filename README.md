@@ -43,7 +43,7 @@ You need [Plancia on a PC](https://github.com/andrea1999-wq/plancia-windows#inst
 | 🖥️ **Sessions** | SSH, SFTP, RDP, VNC, FTP/FTPS, S3 and Telnet, with the servers, groups and colours you have on the PC |
 | ⌨️ **Terminal** | a bar with Esc, Tab, Ctrl, Alt and arrows, and your saved commands |
 | 🪟 **Remote desktop** | with touch, keyboard and clipboard |
-| 🔀 **Built-in VPN** | WireGuard and OpenVPN inside the app, per server and only for Plancia |
+| 🔀 **Built-in VPN** | WireGuard, Headscale and OpenVPN inside the app (added on the PC, synced with the vault), per server and only for Plancia |
 | 📊 **Server status** | processor, memory, temperature, network and disks, over the SSH connection you already have |
 | 📦 **Panels** | Proxmox machines and snapshots, containers, disk health |
 | 🔒 **Locked** | encrypted vault (scrypt + AES-256-GCM), fingerprint unlock from Android 11, screenshots forbidden unless you allow them |
@@ -120,7 +120,7 @@ Prima serve [Plancia su un PC](https://github.com/andrea1999-wq/plancia-windows#
 | 🖥️ **Sessioni** | SSH, SFTP, RDP, VNC, FTP/FTPS, S3 e Telnet, con i server, i gruppi e i colori del PC |
 | ⌨️ **Terminale** | una barra con Esc, Tab, Ctrl, Alt e frecce, e i tuoi comandi salvati |
 | 🪟 **Desktop remoto** | con tocco, tastiera e appunti |
-| 🔀 **VPN inclusa** | WireGuard e OpenVPN dentro l'app, per ogni server e solo per Plancia |
+| 🔀 **VPN inclusa** | WireGuard, Headscale e OpenVPN dentro l'app (si aggiungono dal PC e arrivano con l'archivio), per ogni server e solo per Plancia |
 | 📊 **Stato dei server** | processore, memoria, temperatura, rete e dischi, dalla connessione SSH già aperta |
 | 📦 **Pannelli** | macchine e snapshot di Proxmox, container, salute dei dischi |
 | 🔒 **Chiusa a chiave** | archivio cifrato (scrypt + AES-256-GCM), sblocco con l'impronta da Android 11, schermate vietate se non le permetti |

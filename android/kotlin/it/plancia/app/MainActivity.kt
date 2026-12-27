@@ -31,13 +31,20 @@ class MainActivity : Activity() {
     val cima get() = pile.lastOrNull()
 
     override fun onCreate(b: Bundle?) {
-        super.onCreate(b); val lib = applicationInfo.nativeLibraryDir; Vpn.program = "$lib/libvpn.so"; Vpn.openvpn = "$lib/libopenvpn.so"; Vpn.dir = cacheDir.path; Vpn.clean()
+        super.onCreate(b); val lib = applicationInfo.nativeLibraryDir; Vpn.program = "$lib/libvpn.so"; Vpn.openvpn = "$lib/libopenvpn.so"; Vpn.dir = cacheDir.path; Vpn.clean(); Vpn.mesh = "$lib/libheadscale.so"; Vpn.home = noBackupFilesDir.path; reti()
+        Vpn.browse = java.util.function.Consumer { u -> runOnUiThread { try { startActivity(Intent(Intent.ACTION_VIEW, android.net.Uri.parse(u))) } catch (e: android.content.ActivityNotFoundException) { avvisa(T.r("Approva questo dispositivo: {0}", u)) } } }
         v = Vista(this); pref = Preferenze(this); disco = Disco(this, pref); dita = Dita(this); parla(); archivio = Archivio(disco, dita, fondo) { aggiorna() }; Update.say = java.util.function.Consumer { runOnUiThread { avvisa(it) } }
         sotto = FrameLayout(this); sopra = FrameLayout(this); radice = FrameLayout(this).apply { setBackgroundColor(Colori.FONDO); addView(sotto); addView(sopra); filterTouchesWhenObscured = true }
         setContentView(radice); window.decorView.setBackgroundColor(Colori.FONDO); scherma()
         if (Build.VERSION.SDK_INT >= 30) radice.setOnApplyWindowInsetsListener { w, i -> val x = i.getInsets(WindowInsets.Type.systemBars() or WindowInsets.Type.ime() or WindowInsets.Type.displayCutout()); w.setPadding(x.left, x.top, x.right, x.bottom); WindowInsets.CONSUMED }
         if (Build.VERSION.SDK_INT >= 33) onBackInvokedDispatcher.registerOnBackInvokedCallback(0) { indietro() }
         lavora({ archivio.avvia() }) {}
+    }
+    /** Headscale deve sapere su quale rete sta il telefono, anche quando passa dal Wi-Fi al 5G. */
+    private fun reti() {
+        val c = applicationContext.getSystemService(android.net.ConnectivityManager::class.java) ?: return
+        Vpn.network = java.util.concurrent.Callable { righe(c.getLinkProperties(c.activeNetwork)) }
+        if (!ascolta) { ascolta = true; c.registerDefaultNetworkCallback(object : android.net.ConnectivityManager.NetworkCallback() { override fun onLinkPropertiesChanged(n: android.net.Network, p: android.net.LinkProperties) = Vpn.changed() }) }
     }
     /** Password e server non devono finire in schermate, registrazioni, anteprime delle app recenti o sotto finestre di altre app. */
     fun scherma() { val f = WindowManager.LayoutParams.FLAG_SECURE; if (pref.schermate) window.clearFlags(f) else window.addFlags(f); if (Build.VERSION.SDK_INT >= 31) window.setHideOverlayWindows(true) }
@@ -135,3 +142,10 @@ class MainActivity : Activity() {
 }
 /** La schermata di una cosa aperta. */
 interface DiAperta { val di: Aperta }
+
+private var ascolta = false
+/** Indirizzi e DNS di una rete, come li vuole il motore. Quelli validi solo sul cavo (fe80::) non servono. */
+internal fun righe(p: android.net.LinkProperties?): String {
+    if (p == null) return ""; fun nudo(a: java.net.InetAddress) = a.hostAddress!!.substringBefore('%')
+    return (p.linkAddresses.filter { !it.address.isLinkLocalAddress && !it.address.isLoopbackAddress }.map { "address=${nudo(it.address)}/${it.prefixLength}" } + p.dnsServers.filter { !it.isLinkLocalAddress }.map { "dns=${nudo(it)}" }).joinToString("") { it + "\n" }
+}

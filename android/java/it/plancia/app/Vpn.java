@@ -7,14 +7,20 @@ import java.security.SecureRandom;
 import java.util.*;
 import java.util.concurrent.*;
 
-/** VPN dentro l'app, WireGuard e OpenVPN: si accende quando serve e si spegne quando nessuno la usa più. Il resto del telefono non passa di qui. */
+/** VPN dentro l'app, WireGuard, OpenVPN e Headscale: si accende quando serve e si spegne quando nessuno la usa più. Il resto del telefono non passa di qui. */
 public final class Vpn {
   /** Una VPN accesa vale solo per lo stesso profilo con lo stesso utente: due clienti possono avere la stessa configurazione e accessi diversi. */
-  public static final class Profile { public String id = "", name = "", conf = "", user = "", password = ""; public boolean wireguard, always, dns; String key() { return wireguard ? conf : String.join("\0", id, conf, user == null ? "" : user, password == null ? "" : password); } }
+  public static final class Profile { public String id = "", name = "", conf = "", user = "", password = ""; public boolean wireguard, headscale, always, dns; String key() { return wireguard || headscale ? conf : String.join("\0", id, conf, user == null ? "" : user, password == null ? "" : password); } }
   /** Il motore (android/vpn/main.go), messo dal sistema tra le librerie dell'app: solo da lì Android permette di avviarlo. */
   public static volatile String program = "";
   /** Il programma ufficiale di OpenVPN, avviato dal motore, e la cartella privata per parlarsi. */
   public static volatile String openvpn = "", dir = "";
+  /** Il motore di Headscale (headscale/main.go) e la cartella che resta: lì c'è l'identità cifrata di questo telefono. */
+  public static volatile String mesh = "", home = "";
+  /** Righe "address=" e "dns=" della rete attuale: su Android un programma non può leggerle da solo. */
+  public static volatile Callable<String> network = () -> "";
+  /** Apre la pagina dove si approva il dispositivo. */
+  public static volatile java.util.function.Consumer<String> browse = u -> { };
   /** Quanto resta accesa dopo l'ultimo uso. */
   public static volatile int linger = 30;
   private static final Map<String, Vpn> LIVE = new HashMap<>();
@@ -32,6 +38,10 @@ public final class Vpn {
   }
   void release() {
     int now; synchronized (LIVE) { if (--uses > 0) return; now = turn; } LATER.schedule(() -> { synchronized (LIVE) { if (uses > 0 || turn != now) return; LIVE.remove(key, this); } engine.destroy(); }, linger, TimeUnit.SECONDS);
+  }
+  /** Il telefono è passato a un'altra rete: lo si dice ai motori Headscale accesi. */
+  public static void changed() {
+    LATER.execute(() -> { List<Vpn> l; synchronized (LIVE) { l = new ArrayList<>(LIVE.values()); } for (Vpn v : l) if (v.p.headscale) try { v.life.write((network.call() + "\n").getBytes(StandardCharsets.UTF_8)); v.life.flush(); } catch (Exception e) { /* spenta nel frattempo */ } });
   }
   static void stopAll() { synchronized (LIVE) { LIVE.clear(); } synchronized (ALL) { for (Process x : ALL) x.destroy(); ALL.clear(); } }
 
@@ -83,23 +93,36 @@ public final class Vpn {
     }
     throw bad(p, T.r("si è chiusa da sola"));
   }
+  /** Headscale: aspetta che il telefono sia approvato, se è nuovo, e collegato. Restituisce la riga "porta …". */
+  private String join(BufferedReader in) throws IOException {
+    boolean[] late = { false, false }; ScheduledFuture<?> g = LATER.schedule(() -> { late[0] = true; engine.destroy(); }, 45, TimeUnit.SECONDS);
+    try {
+      for (String l; (l = in.readLine()) != null; ) {
+        String[] w = l.split(" "); if (w[0].equals("porta")) return l;
+        if (w[0].equals("attesa") || w[0].equals("accesso")) { late[1] = true; g.cancel(false); g = LATER.schedule(() -> { late[0] = true; engine.destroy(); }, 600, TimeUnit.SECONDS); if (w.length > 1 && w[1].matches("https?://.+")) browse.accept(w[1]); }
+        if (w[0].equals("errore") && w.length > 1) throw bad(p, w[1].equals("rifiutato") ? T.r("il server Headscale rifiuta l'accesso: {0}", w.length > 2 ? text(w[2]) : "") : w[1].equals("configurazione") ? T.r("configurazione rifiutata") : w[1].equals("scaduto") ? T.r("questo dispositivo è stato tolto dalla rete o è scaduto: riaccendi la VPN per approvarlo di nuovo") : T.r("non parte"));
+      }
+    } catch (Way.Trouble e) { throw e; } catch (IOException e) { /* chiuso da noi: spiegato qui sotto */ } finally { g.cancel(false); }
+    throw bad(p, !late[0] ? T.r("si è chiusa da sola") : late[1] ? T.r("il dispositivo non è stato approvato in tempo: riprova") : T.r("il server Headscale non risponde"));
+  }
   private Vpn(Profile p, Ssh.Ui ui) throws IOException {
     this.p = p; key = p.key(); byte[] k = new byte[24]; new SecureRandom().nextBytes(k); StringBuilder t = new StringBuilder(); for (byte b : k) t.append(String.format("%02x", b)); token = t.toString();
     // Il motore non sa risolvere i nomi su Android: gli si dà già l'indirizzo.
     StringBuilder c = new StringBuilder("token=").append(token).append('\n');
-    if (!p.wireguard) c.append("kind=openvpn\nprogram=").append(openvpn).append("\ndir=").append(dir).append("\nconfig=").append(b64(resolved(p))).append("\nuser=").append(b64(p.user)).append("\npassword=").append(b64(p.password)).append("\n\n");
+    if (p.headscale) try { c.append("dir=").append(home).append("/headscale-").append(p.id.replaceAll("[^A-Za-z0-9-]", "")).append('\n').append(p.conf).append(network.call()); } catch (Exception e) { throw bad(p, T.r("non parte")); }
+    else if (!p.wireguard) c.append("kind=openvpn\nprogram=").append(openvpn).append("\ndir=").append(dir).append("\nconfig=").append(b64(resolved(p))).append("\nuser=").append(b64(p.user)).append("\npassword=").append(b64(p.password)).append("\n\n");
     else for (String l : p.conf.split("\n", -1)) {
       if (l.startsWith("endpoint=")) { int i = l.lastIndexOf(':'); String a = address(l.substring(9, i)); if (a == null) throw bad(p, T.r("nome del server non trovato")); l = "endpoint=" + (a.contains(":") ? "[" + a + "]" : a) + l.substring(i); }
       c.append(l).append('\n');
     }
-    try { engine = new ProcessBuilder(program).redirectError(new File("/dev/null")).start(); } catch (IOException e) { throw bad(p, T.r("non parte")); } ALL.removeIf(x -> !x.isAlive()); ALL.add(engine);
+    try { engine = new ProcessBuilder(p.headscale ? mesh : program).redirectError(new File("/dev/null")).start(); } catch (IOException e) { throw bad(p, T.r("non parte")); } ALL.removeIf(x -> !x.isAlive()); ALL.add(engine);
     // OpenVPN conta il tempo da sé e si ferma mentre l'utente scrive.
     ScheduledFuture<?> guard = p.wireguard ? LATER.schedule(engine::destroy, 10, TimeUnit.SECONDS) : null; String l = null; boolean ok = false; life = engine.getOutputStream();
     try {
-      BufferedReader in = new BufferedReader(new InputStreamReader(engine.getInputStream(), StandardCharsets.UTF_8)); life.write(c.append('\n').toString().getBytes(StandardCharsets.UTF_8)); life.flush(); l = p.wireguard ? in.readLine() : login(ui, in);
+      BufferedReader in = new BufferedReader(new InputStreamReader(engine.getInputStream(), StandardCharsets.UTF_8)); life.write(c.append('\n').toString().getBytes(StandardCharsets.UTF_8)); life.flush(); l = p.wireguard ? in.readLine() : p.headscale ? join(in) : login(ui, in);
       if (l == null || !l.startsWith("porta ")) throw bad(p, "errore configurazione".equals(l) ? T.r("configurazione rifiutata") : T.r("non parte")); ok = true;
     } catch (Way.Trouble e) { throw e; } catch (IOException e) { throw bad(p, T.r("non parte")); } finally { if (guard != null) guard.cancel(false); if (!ok) engine.destroy(); }
-    String[] w = l.split(" "); port = Integer.parseInt(w[1]); dns = p.wireguard ? p.dns : w.length > 2;
+    String[] w = l.split(" "); port = Integer.parseInt(w[1]); dns = p.headscale || (p.wireguard ? p.dns : w.length > 2);
   }
 
   Way.Duct dial(String host, int to) throws IOException {
@@ -111,6 +134,7 @@ public final class Vpn {
       s.connect(new InetSocketAddress(InetAddress.getByAddress(new byte[] { 127, 0, 0, 1 }), port), 5000); s.setTcpNoDelay(true); s.setSoTimeout(25000); s.getOutputStream().write((token + " " + h + " " + to + "\n").getBytes(StandardCharsets.UTF_8));
       StringBuilder b = new StringBuilder(); InputStream in = s.getInputStream(); for (int c; (c = in.read()) >= 0 && c != '\n' && b.length() < 20; ) b.append((char) c); r = b.toString(); if (r.equals("ok")) { s.setSoTimeout(0); return new Way.Duct(in, s.getOutputStream(), s, null); }
     } catch (IOException e) { /* spiegato qui sotto */ }
-    s.close(); throw r.equals("no rete") ? new Way.Trouble(T.r("{0}:{1} non risponde attraverso la VPN", host, to)) : p.wireguard ? new Way.Trouble(T.r("La VPN non si collega: controlla che il server WireGuard sia raggiungibile e che il profilo sia ancora valido")) : bad(p, T.r("il server OpenVPN non risponde"));
+    s.close(); if (r.equals("no rotta")) throw new Way.Trouble(T.r("{0} non fa parte della rete \"{1}\": controlla che quel dispositivo sia collegato a Headscale", host, p.name)); if (p.headscale && !r.equals("no rete")) throw new Way.Trouble(T.r("La VPN {0} non è collegata: il server Headscale non risponde", p.name));
+    throw r.equals("no rete") ? new Way.Trouble(T.r("{0}:{1} non risponde attraverso la VPN", host, to)) : p.wireguard ? new Way.Trouble(T.r("La VPN non si collega: controlla che il server WireGuard sia raggiungibile e che il profilo sia ancora valido")) : bad(p, T.r("il server OpenVPN non risponde"));
   }
 }

@@ -46,7 +46,7 @@ class Strada(val note: Map<String, String>, val vpn: Vpn.Profile?, val ponti: Li
             if (!s.ssh) l.removeLast()
             val vpn = if (vpnId.isEmpty()) null else {
                 val v = a.voce(vpnId) ?: throw Exception(T.r("La VPN scelta non esiste più: modificala nella sessione"))
-                Vpn.Profile().apply { id = v.id; name = v.nome; always = v.optBoolean("always"); user = v.s("user"); password = v.s("password"); wireguard = v.tipo == "wireguard"; if (wireguard) { val (c, d) = Motore.wireguard(v.s("config")); conf = c; dns = d } else conf = v.s("config") }
+                Vpn.Profile().apply { id = v.id; name = v.nome; always = v.optBoolean("always"); user = v.s("user"); password = v.s("password"); wireguard = v.tipo == "wireguard"; headscale = v.tipo == "headscale"; if (headscale) conf = Motore.headscale(v.s("server"), v.s("config"), v.s("password"), android.os.Build.MODEL ?: "") else if (wireguard) { val (c, d) = Motore.wireguard(v.s("config")); conf = c; dns = d } else conf = v.s("config") }
             }
             return Strada(note, vpn, l.map { ponte(a, it) })
         }

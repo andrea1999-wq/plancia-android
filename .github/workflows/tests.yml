@@ -21,7 +21,7 @@ jobs:
           path: |
             android/strumenti
             ~/.cache/plancia-ndk
-          key: strumenti-${{ hashFiles('scripts/strumenti.mjs', 'android/vpn/**', 'android/tests/libraries.txt') }}
+          key: strumenti-${{ hashFiles('scripts/strumenti.mjs', 'android/vpn/**', 'headscale/**', 'android/tests/libraries.txt') }}
       - run: node scripts/strumenti.mjs android prove
       - run: cargo build --release --locked
         working-directory: engine/android

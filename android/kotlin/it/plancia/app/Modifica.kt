@@ -38,7 +38,7 @@ class Modifica(m: MainActivity, prima: JSONObject?) : Pagina(m) {
         if (!web && !pc) su(v.etichetta(if (e("s3")) T.r("Chiave segreta") else T.r("Password"), v.campo(password ?: "", Vista.Scrive.PASSWORD, if (f.s("password").isNotEmpty()) T.r("Già salvata") else T.r("Vuota = la chiede ogni volta")) { password = it }))
         if (e("rdp")) su(testo("domain", T.r("Dominio (facoltativo)")))
         if (!web && !pc) {
-            val vpn = a.tutte("vpn"); su(scelta("VPN", listOf("" to if (vpn.isEmpty()) T.r("Nessuna (si importano dal PC)") else T.r("Nessuna")) + vpn.map { it.id to "${it.nome} (${if (it.tipo == "wireguard") "WireGuard" else "OpenVPN"})" }, f.s("vpnId"), if (f.s("vpnId").isEmpty()) null else if (ssh || e("rdp")) T.r("Plancia l'accende solo se serve e la spegne da sola") else T.r("Plancia l'accende e la spegne da sola")) { metti("vpnId", it) })
+            val vpn = a.tutte("vpn"); su(scelta("VPN", listOf("" to if (vpn.isEmpty()) T.r("Nessuna (si importano dal PC)") else T.r("Nessuna")) + vpn.map { it.id to "${it.nome} (${when (it.tipo) { "wireguard" -> "WireGuard"; "headscale" -> "Headscale"; else -> "OpenVPN" }})" }, f.s("vpnId"), if (f.s("vpnId").isEmpty()) null else if (ssh || e("rdp")) T.r("Plancia l'accende solo se serve e la spegne da sola") else T.r("Plancia l'accende e la spegne da sola")) { metti("vpnId", it) })
             su(scelta(T.r("Server ponte"), listOf("" to T.r("Nessuno")) + a.tutte("session").filter { it.tipo == "ssh" && it.id != f.id }.sortedWith(compareBy(Ordine) { it.nome }).map { it.id to it.nome }, f.s("jumpId")) { metti("jumpId", it) })
         }
         if (ssh || e("rdp")) su(spunta("legacy", T.r("Permetti cifrature vecchie (solo per apparati datati)")))
