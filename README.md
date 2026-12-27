@@ -31,4 +31,4 @@ Tests, without a phone: `npm ci && node scripts/strumenti.mjs prove && (cd engin
 - Code comments and script messages are in Italian.
 
 ## Security and licence
-How it protects your servers, and how to report a problem: [SECURITY.md](SECURITY.md). Source-available, **not** open source: free to read, build, modify, share and use, also at work. No reselling. See [LICENSE](LICENSE).
+How it protects your servers, and how to report a problem: [SECURITY.md](SECURITY.md). [PolyForm Noncommercial 1.0.0](LICENSE): source-available, **not** open source. Free to read, build, modify, share and use for any noncommercial purpose; commercial use isn't allowed.

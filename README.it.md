@@ -30,4 +30,4 @@ Prove, senza telefono: `npm ci && node scripts/strumenti.mjs prove && (cd engine
 - Seriale, WSL, XDMCP e RSH ci sono solo sul PC; le sessioni Mosh si aprono come SSH.
 
 ## Sicurezza e licenza
-Come protegge i tuoi server e come segnalare un problema: [SECURITY.md](SECURITY.md#italiano). Il codice si può leggere, compilare, modificare, condividere e usare gratis, anche per lavoro. Non si può rivendere. Vedi [LICENSE](LICENSE).
+Come protegge i tuoi server e come segnalare un problema: [SECURITY.md](SECURITY.md#italiano). [PolyForm Noncommercial 1.0.0](LICENSE): il codice si può leggere, compilare, modificare, condividere e usare gratis, ma non per scopi commerciali.
