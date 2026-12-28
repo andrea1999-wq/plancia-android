@@ -20,8 +20,9 @@ public final class Update extends BroadcastReceiver {
   static final String CARD = "aggiornamento-android.json", CONTEXT = "plancia-aggiornamento-1\n";
   private static final String DONE = "it.plancia.app.INSTALLATO";
   /** Chi mostra gli errori dell'installazione, se l'app è aperta. */ static volatile Consumer<String> say;
-  final String version, file, sha, notes; final long size;
-  private Update(JSONObject o) throws JSONException { version = o.getString("versione"); file = o.getString("file"); sha = o.getString("sha256"); size = o.getLong("byte"); notes = o.optString("note"); }
+  final String version, file, sha, notes, day; final long size;
+  private Update(JSONObject o) throws JSONException { version = o.getString("versione"); file = o.getString("file"); sha = o.getString("sha256"); size = o.getLong("byte"); notes = o.optString("note"); day = o.optString("del"); }
+  boolean newer(String mine) { return number(version) > number(mine); }
 
   /** Il testo firmato si controlla prima di interpretarlo. */
   static Update read(String raw, String key) throws IOException {
@@ -45,9 +46,9 @@ public final class Update extends BroadcastReceiver {
       try (InputStream i = h.getInputStream()) { byte[] b = new byte[65536]; long t = 0; for (int n; (n = i.read(b)) > 0; ) { if ((t += n) > max) throw new IOException(T.r("Aggiornamento rifiutato: il file scaricato non è quello firmato")); o.write(b, 0, n); } }
     } finally { h.disconnect(); }
   }
-  /** La versione nuova, o null se questa è già l'ultima. */
-  static Update look(String mine) throws IOException {
-    ByteArrayOutputStream o = new ByteArrayOutputStream(); get("/latest/download/" + CARD, o, 65536); Update u = read(new String(o.toByteArray(), StandardCharsets.UTF_8), Canale.KEY); return number(u.version) > number(mine) ? u : null;
+  /** L'ultima versione pubblicata, anche se è già questa: il giorno in cui è uscita fa vedere se qualcuno ne rimanda sempre una vecchia per nascondere le nuove. */
+  static Update look() throws IOException {
+    ByteArrayOutputStream o = new ByteArrayOutputStream(); get("/latest/download/" + CARD, o, 65536); return read(new String(o.toByteArray(), StandardCharsets.UTF_8), Canale.KEY);
   }
   void install(Context c) throws IOException, GeneralSecurityException {
     File d = new File(c.getCacheDir(), "aggiornamento"), f = new File(d, file); File[] old = d.listFiles(); if (old != null) for (File x : old) x.delete(); d.mkdirs();

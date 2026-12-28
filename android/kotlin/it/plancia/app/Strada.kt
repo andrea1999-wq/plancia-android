@@ -18,6 +18,8 @@ object Identita {
     /** Stesso gruppo e stessa strada: è lo stesso server salvato due volte, per esempio SSH e SFTP. */
     private fun insieme(a: JSONObject, b: JSONObject) = listOf("folder", "vpnId", "jumpId").all { a.s(it) == b.s(it) }
     private fun uguali(a: Archivio, x: JSONObject) = a.tutte("session").filter { it.id != x.id && vecchio(it) == vecchio(x) }
+    /** Che protezione ha già usato questo server: "nla" = la password non arriva mai in chiaro, "tls" o "chiaro" = l'utente ha accettato di farne a meno. Le stesse voci del PC. */
+    fun protezione(a: Archivio, x: JSONObject) = a.voce("sicurezza:" + suo(x))?.o("level")
     private fun segno(a: Archivio, id: String) = a.voce(id)?.o("fingerprint")
     /** Impronta già accettata. Quella vecchia, legata al solo indirizzo, vale se nessun altro server salvato ce l'ha uguale. */
     fun nota(a: Archivio, x: JSONObject): String? {
@@ -46,7 +48,9 @@ class Strada(val note: Map<String, String>, val vpn: Vpn.Profile?, val ponti: Li
             if (!s.ssh) l.removeLast()
             val vpn = if (vpnId.isEmpty()) null else {
                 val v = a.voce(vpnId) ?: throw Exception(T.r("La VPN scelta non esiste più: modificala nella sessione"))
-                Vpn.Profile().apply { id = v.id; name = v.nome; always = v.optBoolean("always"); user = v.s("user"); password = v.s("password"); wireguard = v.tipo == "wireguard"; headscale = v.tipo == "headscale"; if (headscale) conf = Motore.headscale(v.s("server"), v.s("config"), v.s("password"), android.os.Build.MODEL ?: "") else if (wireguard) { val (c, d) = Motore.wireguard(v.s("config")); conf = c; dns = d } else conf = v.s("config") }
+                Vpn.Profile().apply { id = v.id; name = v.nome; always = v.optBoolean("always"); user = v.s("user"); password = v.s("password"); wireguard = v.tipo == "wireguard"; headscale = v.tipo == "headscale"; if (headscale) conf = Motore.headscale(v.s("server"), v.s("config"), v.s("password"), android.os.Build.MODEL ?: "") else if (wireguard) { val (c, d) = Motore.wireguard(v.s("config")); conf = c; dns = d }
+                    // Ripulito a ogni avvio, non solo quando lo si aggiunge: può arrivare da un archivio condiviso.
+                    else conf = Motore.openvpn(v.s("config")); if (headscale) own = java.util.function.Predicate { Motore.stessoSito(v.s("server"), it) } }
             }
             return Strada(note, vpn, l.map { ponte(a, it) })
         }

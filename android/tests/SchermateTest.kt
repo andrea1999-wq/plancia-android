@@ -48,7 +48,7 @@ class SchermateTest {
             s("t", "interruttore", "telnet", "10.7.0.9", 23, "folder" to "Reti", "vpnId" to "w"), s("f", "nas", "sftp", "127.0.0.1", ssh, "folder" to "Reti", "user" to u, "auth" to "key", "keyId" to "k"), s("v", "banco", "vnc", "127.0.0.1", veri?.optInt("nessuno", 5900) ?: 5900, "folder" to "Reti"), s("z", "console", "seriale", "COM3", 1, "folder" to "Reti"), s("g", "pagina", "browser", "pve.example", 443, "folder" to "Reti", "url" to "https://pve.example:8006/"),
             JSONObject().put("id", "k").put("type", "key").put("updatedAt", 1).put("name", "Chiave").put("privateKey", porte.optString("chiave", "PRIVATE KEY")), JSONObject().put("id", "w").put("type", "vpn").put("updatedAt", 1).put("name", "Ufficio").put("kind", "wireguard").put("config", "[Interface]"),
             JSONObject().put("id", "r").put("type", "gruppo").put("updatedAt", 1).put("path", "Clienti").put("color", "arancio"), JSONObject().put("id", "n1").put("type", "snippet").put("updatedAt", 1).put("name", "Stato servizio").put("command", "systemctl status {{servizio}}"), JSONObject().put("id", "n2").put("type", "snippet").put("updatedAt", 1).put("name", "Svuota").put("command", "rm -rf /srv/{{cartella}}"))
-        val k = Motore.kdfNuovo(); return Motore.sigilla(l, Chiave(Motore.deriva(PASSWORD, k), k))
+        return Motore.sigilla(l, Motore.deriva(PASSWORD.toByteArray(), Motore.kdfNuovo()))
     }
     private fun apri(sblocca: Boolean = true, nuovo: Boolean = false) {
         if (!nuovo) { val t = archivio(); File(c.filesDir, "archivio.plancia").apply { parentFile!!.mkdirs(); writeText(t) }; val f = File(c.cacheDir, "drive.plancia").apply { parentFile!!.mkdirs(); writeText(t) }; Preferenze(c).apply { uri = android.net.Uri.fromFile(f).toString(); nomeFile = "archivio.plancia" } }
@@ -80,7 +80,7 @@ class SchermateTest {
     @Test fun modifica() {
         apri(); a.vai(Modifica(a, a.archivio.voce("c")!!)); filo.idle(); coperti(); foto("5-modifica"); a.indietro(); filo.idle(); a.vai(Modifica(a, a.archivio.voce("t")!!)); filo.idle(); foto("5b-modifica-telnet")
     }
-    private fun entra(nome: String) { tocca(nome); aspetta("fiducia o collegato") { c("Mi fido") || (a.aperte.last().stato != Collegamento.APRE) }; if (c("Mi fido")) { foto("3-fiducia-$nome"); tocca("Mi fido") }; aspetta("collegato a $nome") { a.aperte.last().stato != Collegamento.APRE }; assertEquals(a.aperte.last().sotto, Collegamento.APERTA, a.aperte.last().stato) }
+    private fun entra(nome: String, senzaNla: Boolean = false) { tocca(nome); aspetta("fiducia o collegato") { c("Mi fido") || (a.aperte.last().stato != Collegamento.APRE) }; if (c("Mi fido")) { foto("3-fiducia-$nome"); tocca("Mi fido") }; if (senzaNla) { aspetta("avviso senza NLA") { c("Collegarsi a $nome senza NLA?") }; assertEquals(Collegamento.APRE, a.aperte.last().stato); tocca("Continua lo stesso") }; aspetta("collegato a $nome") { a.aperte.last().stato != Collegamento.APRE }; assertEquals(a.aperte.last().sotto, Collegamento.APERTA, a.aperte.last().stato) }
     @Test fun terminale() {
         assumeTrue(porte.has("ssh")); apri(); entra("pve"); val t = a.aperte[0] as Scheda; aspetta("prompt") { "anna@prova" in t.riga() }; t.scrivi("ls --color=always; printf '\\e[1;32mverde\\e[0m \\e[31mrosso\\e[0m è\\n'\r"); aspetta("uscita") { "relazione.pdf" in t.schermo.testo(0, 0, t.righe - 1, t.colonne) && "rosso è" in t.schermo.testo(0, 0, t.righe - 1, t.colonne) }; foto("4-terminale")
         tocca("Altro"); val p = Shadows.shadowOf(c).latestPopupWindow; assertTrue(viste(p.contentView).filterIsInstance<TextView>().any { it.text == "Chiudi sessione" }); p.dismiss()
@@ -109,7 +109,7 @@ class SchermateTest {
         tocca("Ctrl"); assertTrue(trova("Ctrl").first().isSelected); tocca("Esc"); assertFalse(trova("Ctrl").first().isSelected)
     }
     @Test fun desktopWindows() {
-        assumeTrue(try { Socket("127.0.0.1", 3389).close(); true } catch (e: Exception) { false }); apri(); entra("Server Windows"); val d = a.aperte[0] as Desk; aspetta("immagine") { d.immagine.larga > 0 && (1 until 400).any { d.immagine.colore(it % 20 * d.immagine.larga / 20, it / 20 * d.immagine.alta / 20) and 0xffffff != 0 } }; misura(); foto("8c-rdp")
+        assumeTrue(try { Socket("127.0.0.1", 3389).close(); true } catch (e: Exception) { false }); apri(); entra("Server Windows", senzaNla = true); val d = a.aperte[0] as Desk; aspetta("immagine") { d.immagine.larga > 0 && (1 until 400).any { d.immagine.colore(it % 20 * d.immagine.larga / 20, it / 20 * d.immagine.alta / 20) and 0xffffff != 0 } }; misura(); foto("8c-rdp"); aspetta("scelta ricordata") { a.archivio.tutte("sicurezza").singleOrNull()?.s("level") == "tls" }
     }
     companion object { private const val PASSWORD = "password-di-prova" }
 }

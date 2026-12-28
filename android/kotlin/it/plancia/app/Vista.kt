@@ -64,14 +64,19 @@ class Vista(val c: Context) {
 
     // ---------- moduli ----------
     enum class Scrive { TESTO, PASSWORD, NUMERO, INDIRIZZO }
-    fun campo(valore: String = "", tipo: Scrive = Scrive.TESTO, suggerimento: String = "", fondo: Int = Colori.CARTA, cambia: (String) -> Unit = {}) = EditText(c).apply {
+    fun campo(valore: String = "", tipo: Scrive = Scrive.TESTO, suggerimento: String = "", fondo: Int = Colori.CARTA, tocca: () -> Unit = {}, cambia: ((String) -> Unit)? = null) = EditText(c).apply {
         // Prima "una riga sola": messo dopo, Android toglierebbe i pallini alle password.
         isSingleLine = true; inputType = when (tipo) { Scrive.PASSWORD -> InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD; Scrive.NUMERO -> InputType.TYPE_CLASS_NUMBER; Scrive.INDIRIZZO -> InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_URI; else -> InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS }
         // Quello che si scrive qui sono server e password: la tastiera non deve impararlo.
         imeOptions = EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING or EditorInfo.IME_FLAG_NO_FULLSCREEN or EditorInfo.IME_FLAG_NO_EXTRACT_UI; importantForAutofill = View.IMPORTANT_FOR_AUTOFILL_NO
         typeface = Typeface.DEFAULT; textSize = 16f; setTextColor(Colori.TESTO); setHintTextColor(Colori.TENUE); hint = suggerimento; setText(valore); setSelection(text.length); minHeight = dp(48); setPadding(dp(14), 0, dp(14), 0)
         val a = tondo(fondo, 13, Colori.LINEA); val b = tondo(fondo, 13, Colori.ACCENTO); background = a; setOnFocusChangeListener { _, f -> background = if (f) b else a; setPadding(dp(14), 0, dp(14), 0) }
-        addTextChangedListener(object : TextWatcher { override fun beforeTextChanged(s: CharSequence?, x: Int, y: Int, z: Int) {}; override fun onTextChanged(s: CharSequence?, x: Int, y: Int, z: Int) {}; override fun afterTextChanged(e: Editable) { cambia(e.toString()) } })
+        addTextChangedListener(object : TextWatcher { override fun beforeTextChanged(s: CharSequence?, x: Int, y: Int, z: Int) {}; override fun onTextChanged(s: CharSequence?, x: Int, y: Int, z: Int) {}; override fun afterTextChanged(e: Editable) { cambia?.invoke(e.toString()); tocca() } })
+    }
+    /** Prende la password principale da un campo e lo svuota: il testo, che Java non sa cancellare, non si crea mai. Chi riceve i byte li azzera. */
+    fun prendi(e: EditText): ByteArray {
+        val t = e.text; val c = CharArray(t.length); t.getChars(0, t.length, c, 0); t.replace(0, t.length, "\u0000".repeat(t.length)); t.clear()
+        val b = Charsets.UTF_8.newEncoder().onMalformedInput(java.nio.charset.CodingErrorAction.REPLACE).encode(java.nio.CharBuffer.wrap(c)); c.fill('\u0000'); return ByteArray(b.remaining()).also { b.get(it); b.array().fill(0) }
     }
     /** Cosa fa il tasto della tastiera in basso a destra. */
     fun alla(v: EditText, fai: () -> Unit) { v.imeOptions = v.imeOptions or EditorInfo.IME_ACTION_DONE; v.setOnEditorActionListener { _, _, _ -> fai(); true } }

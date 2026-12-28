@@ -10,7 +10,7 @@ import java.util.concurrent.*;
 /** VPN dentro l'app, WireGuard, OpenVPN e Headscale: si accende quando serve e si spegne quando nessuno la usa più. Il resto del telefono non passa di qui. */
 public final class Vpn {
   /** Una VPN accesa vale solo per lo stesso profilo con lo stesso utente: due clienti possono avere la stessa configurazione e accessi diversi. */
-  public static final class Profile { public String id = "", name = "", conf = "", user = "", password = ""; public boolean wireguard, headscale, always, dns; String key() { return wireguard || headscale ? conf : String.join("\0", id, conf, user == null ? "" : user, password == null ? "" : password); } }
+  public static final class Profile { public String id = "", name = "", conf = "", user = "", password = ""; public boolean wireguard, headscale, always, dns; /** Headscale: la pagina sta sul suo stesso server? */ public java.util.function.Predicate<String> own = u -> false; String key() { return wireguard || headscale ? conf : String.join("\0", id, conf, user == null ? "" : user, password == null ? "" : password); } }
   /** Il motore (android/vpn/main.go), messo dal sistema tra le librerie dell'app: solo da lì Android permette di avviarlo. */
   public static volatile String program = "";
   /** Il programma ufficiale di OpenVPN, avviato dal motore, e la cartella privata per parlarsi. */
@@ -94,17 +94,19 @@ public final class Vpn {
     throw bad(p, T.r("si è chiusa da sola"));
   }
   /** Headscale: aspetta che il telefono sia approvato, se è nuovo, e collegato. Restituisce la riga "porta …". */
-  private String join(BufferedReader in) throws IOException {
+  private String join(Ssh.Ui ui, BufferedReader in) throws IOException {
     boolean[] late = { false, false }; ScheduledFuture<?> g = LATER.schedule(() -> { late[0] = true; engine.destroy(); }, 45, TimeUnit.SECONDS);
     try {
       for (String l; (l = in.readLine()) != null; ) {
         String[] w = l.split(" "); if (w[0].equals("porta")) return l;
-        if (w[0].equals("attesa") || w[0].equals("accesso")) { late[1] = true; g.cancel(false); g = LATER.schedule(() -> { late[0] = true; engine.destroy(); }, 600, TimeUnit.SECONDS); if (w.length > 1 && w[1].matches("https?://.+")) browse.accept(w[1]); }
+        if (w[0].equals("attesa") || w[0].equals("accesso")) { late[1] = true; g.cancel(false); g = LATER.schedule(() -> { late[0] = true; engine.destroy(); }, 600, TimeUnit.SECONDS); if (w.length > 1 && w[1].matches("https?://.+") && allowed(ui, w[1])) browse.accept(w[1]); }
         if (w[0].equals("errore") && w.length > 1) throw bad(p, w[1].equals("rifiutato") ? T.r("il server Headscale rifiuta l'accesso: {0}", w.length > 2 ? text(w[2]) : "") : w[1].equals("configurazione") ? T.r("configurazione rifiutata") : w[1].equals("scaduto") ? T.r("questo dispositivo è stato tolto dalla rete o è scaduto: riaccendi la VPN per approvarlo di nuovo") : T.r("non parte"));
       }
     } catch (Way.Trouble e) { throw e; } catch (IOException e) { /* chiuso da noi: spiegato qui sotto */ } finally { g.cancel(false); }
     throw bad(p, !late[0] ? T.r("si è chiusa da sola") : late[1] ? T.r("il dispositivo non è stato approvato in tempo: riprova") : T.r("il server Headscale non risponde"));
   }
+  /** L'indirizzo lo sceglie il server: da solo si apre solo se è il suo, altrimenti decide l'utente. */
+  private boolean allowed(Ssh.Ui ui, String page) { return p.own.test(page) || ui != null && ui.ask(T.r("Aprire questa pagina?"), T.r("Per approvare questo dispositivo la VPN {0} rimanda a un altro indirizzo:\n\n{1}\n\nAprila solo se lo riconosci.", p.name, page), new String[0], new boolean[0]) != null; }
   private Vpn(Profile p, Ssh.Ui ui) throws IOException {
     this.p = p; key = p.key(); byte[] k = new byte[24]; new SecureRandom().nextBytes(k); StringBuilder t = new StringBuilder(); for (byte b : k) t.append(String.format("%02x", b)); token = t.toString();
     // Il motore non sa risolvere i nomi su Android: gli si dà già l'indirizzo.
@@ -119,7 +121,7 @@ public final class Vpn {
     // OpenVPN conta il tempo da sé e si ferma mentre l'utente scrive.
     ScheduledFuture<?> guard = p.wireguard ? LATER.schedule(engine::destroy, 10, TimeUnit.SECONDS) : null; String l = null; boolean ok = false; life = engine.getOutputStream();
     try {
-      BufferedReader in = new BufferedReader(new InputStreamReader(engine.getInputStream(), StandardCharsets.UTF_8)); life.write(c.append('\n').toString().getBytes(StandardCharsets.UTF_8)); life.flush(); l = p.wireguard ? in.readLine() : p.headscale ? join(in) : login(ui, in);
+      BufferedReader in = new BufferedReader(new InputStreamReader(engine.getInputStream(), StandardCharsets.UTF_8)); life.write(c.append('\n').toString().getBytes(StandardCharsets.UTF_8)); life.flush(); l = p.wireguard ? in.readLine() : p.headscale ? join(ui, in) : login(ui, in);
       if (l == null || !l.startsWith("porta ")) throw bad(p, "errore configurazione".equals(l) ? T.r("configurazione rifiutata") : T.r("non parte")); ok = true;
     } catch (Way.Trouble e) { throw e; } catch (IOException e) { throw bad(p, T.r("non parte")); } finally { if (guard != null) guard.cancel(false); if (!ok) engine.destroy(); }
     String[] w = l.split(" "); port = Integer.parseInt(w[1]); dns = p.headscale || (p.wireguard ? p.dns : w.length > 2);

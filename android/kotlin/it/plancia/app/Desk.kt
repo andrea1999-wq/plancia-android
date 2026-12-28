@@ -101,7 +101,7 @@ class Desk(private val m: MainActivity, val s: JSONObject, private val utente: S
         val x = Vnc({ f.next() }, { f.write(it) }, immagine, utente, password, { conUtente ->
             val u = conUtente && utente.isEmpty()
             m.rete.aspetta { Domanda(T.r("Accesso a {0}", s.nome), campi = listOfNotNull(if (u) Domanda.Campo(T.r("Utente"), false) else null, Domanda.Campo(T.r("Password"), true)), ok = T.r("Collegati"), esito = it) }?.let { (if (u) it[0] else utente) to it.last() }
-        }) { ora -> val nota = g.note[Strada.etichetta(s)]; nota == ora || m.rete.fidati(s, nota, ora) }
+        }, { tipo -> m.rete.vnc(s, g.note[Strada.etichetta(s)], tipo) }) { ora -> val nota = g.note[Strada.etichetta(s)]; nota == ora || m.rete.fidati(s, nota, ora) }
         try {
             x.collega()
             aperta(object : Mano() {
@@ -127,7 +127,7 @@ class Desk(private val m: MainActivity, val s: JSONObject, private val utente: S
             if (!pronta) { pronta = true; aperta(ManoRdp { fai -> try { filo.execute { motore.usa { h -> fai(h).let { if (it.isNotEmpty()) r.write(it) } } } } catch (e: RejectedExecutionException) { /* chiusa nel frattempo */ } }) }
         }
         try {
-            r.open(s.host, s.porta, motore.saluto(), s.optBoolean("legacy")); passo(motore.usa { Motore.desktopSicuro(it, r.answer, r.chain.firstOrNull() ?: ByteArray(0)) })
+            r.open(s.host, s.porta, motore.saluto(), s.optBoolean("legacy")); if (r.chain.isNotEmpty()) m.rete.nla(s, r.answer[15].toInt() and (2 or 8) != 0); passo(motore.usa { Motore.desktopSicuro(it, r.answer, r.chain.firstOrNull() ?: ByteArray(0)) })
             while (true) { val x = r.next(); if (x.isEmpty()) throw Way.Trouble(T.r("Connessione interrotta")); passo(motore.usa { Motore.desktopArrivo(it, x) }) }
         } finally { filo.shutdown(); motore.chiudi() }
     }

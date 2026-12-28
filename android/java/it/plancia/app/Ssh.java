@@ -18,6 +18,7 @@ public final class Ssh implements Shell {
     boolean trust(String label, String known, String now);
     /** Domande del server (password, codici). null = annullato. */
     String[] ask(String title, String text, String[] labels, boolean[] secret);
+    /** Il certificato è nuovo ma valido come in un browser: si ricorda senza chiedere. */ default void renewed(String label, String now) { }
     void data(String text) throws InterruptedException;
     void closed(String why);
     /** Si passa da questa VPN. */
@@ -167,8 +168,13 @@ public final class Ssh implements Shell {
       if (prompt.length == 1 && h.password != null && !savedUsed && prompt[0].toLowerCase(Locale.ROOT).matches("(?s).*(pass|kennwort).*")) { savedUsed = true; return new String[] { h.password }; }
       boolean[] secret = new boolean[echo.length]; String[] labels = new String[prompt.length];
       for (int i = 0; i < echo.length; i++) { secret[i] = !echo[i]; labels[i] = prompt[i].replaceAll(":\\s*$", ""); }
-      String[] a = cancelled ? null : ui.ask(name == null || name.isEmpty() ? T.r("Accesso a {0}", target) : name, text, labels, secret); if (a == null) cancelled = true; return a;
+      String[] a = cancelled ? null : ui.ask(T.r("Il server {0} chiede:", target), asked(name, text), labels, secret); if (a == null) cancelled = true; return a;
     }
+  }
+  /** Le domande le scrive il server: titolo e avviso sono sempre di Plancia, così non può spacciarsi per lei e chiedere la password principale. */
+  static String asked(String name, String text) {
+    StringBuilder o = new StringBuilder(T.r("Questa domanda viene dal server, non da Plancia: non scrivere mai qui la password principale."));
+    for (String x : new String[] { name, text }) { String t = x == null ? "" : x.replaceAll("[\\p{Cc}\\p{Cf}&&[^\n]]", "").trim(); if (!t.isEmpty()) o.append(o.indexOf("\n\n") < 0 ? "\n\n" : "\n").append(t, 0, Math.min(1000, t.length())); } return o.toString();
   }
   /** Porta la connessione dentro quella del server ponte, senza aprire porte sul telefono. */
   private static final class Through implements Proxy {

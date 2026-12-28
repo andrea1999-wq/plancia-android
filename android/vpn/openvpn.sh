@@ -12,7 +12,7 @@ prendi 537512904744b35e232912055ccf8ec66d768639ff3abe5788d90d792ec5f48b https://
 # Compilatore di Google: dell'archivio (740 MB) serve solo la parte per arm64.
 N=$HOME/.cache/plancia-ndk/ndk
 if [ ! -x "$N/bin/clang" ]; then
-  curl -fsSL -o giu/ndk.zip https://dl.google.com/android/repository/android-ndk-r30-linux.zip; echo "5107f898313790e449e87eee2183d9a20602dee9  giu/ndk.zip" | sha1sum -c --quiet
+  curl -fsSL -o giu/ndk.zip https://dl.google.com/android/repository/android-ndk-r30-linux.zip; echo "753611f410d002cfcd3f3dc2ef49aad532089d3180b436c060a90bf0fcb64df2  giu/ndk.zip" | sha256sum -c --quiet
   python3 -I "$Q/ndk.py" giu/ndk.zip "$N"; rm giu/ndk.zip
 fi
 SSL="no-shared no-dso no-tests no-docs no-apps no-module no-engine no-legacy no-quic no-dtls no-ssl3 no-comp no-ui-console no-afalgeng no-async no-srp no-psk no-ct no-ocsp no-cms no-ts no-rc5 no-idea no-seed no-aria no-sm2 no-sm3 no-sm4 no-gost no-whirlpool"

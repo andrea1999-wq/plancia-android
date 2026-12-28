@@ -55,7 +55,7 @@ class Elenco(m: MainActivity) : Pagina(m) {
         riempi()
     }
     private fun guaio(s: Archivio.Sync): View {
-        val d = if (s == Archivio.Sync.PASSWORD) { val pw = v.campo(tipo = Vista.Scrive.PASSWORD); fun vai() { val p = pw.text.toString(); if (p.isNotEmpty()) m.archivia({ a.ricollega(p) }) { m.avvisa(T.r("Password aggiornata")) } }; v.alla(pw, ::vai); v.colonna(v.testo(a.messaggio + " " + T.r("Scrivi quella nuova:"), 14), v.fila(pw.apply { layoutParams = v.resto() }, v.bottone(T.r("Aggiorna"), Vista.Tipo.PIENO, fai = ::vai), spazio = 10), spazio = 10) }
+        val d = if (s == Archivio.Sync.PASSWORD) { val pw = v.campo(tipo = Vista.Scrive.PASSWORD); fun vai() { if (pw.text.isEmpty()) return; val p = v.prendi(pw); m.archivia({ try { a.ricollega(p) } finally { p.fill(0) } }) { m.avvisa(T.r("Password aggiornata")) } }; v.alla(pw, ::vai); v.colonna(v.testo(a.messaggio + " " + T.r("Scrivi quella nuova:"), 14), v.fila(pw.apply { layoutParams = v.resto() }, v.bottone(T.r("Aggiorna"), Vista.Tipo.PIENO, fai = ::vai), spazio = 10), spazio = 10) }
         else v.colonna(v.testo(T.r("File condiviso non raggiungibile: uso la copia sul telefono.") + " " + a.messaggio, 14), v.bottone(T.r("Scegli di nuovo il file")) { m.scegliFile { m.sincronizza(false) } }, spazio = 10)
         return d.apply { background = v.tondo(Colori.CARTA, 14, Colori.ATTENTO); setPadding(v.dp(14), v.dp(14), v.dp(14), v.dp(14)) }
     }

@@ -20,36 +20,42 @@ class ArchivioTest {
         override fun scriviDrive(t: String) { scritti++; drive = t }
     }
     private class Dita : Impronte {
-        var con: Pair<String, String>? = null; var scritte = 0
+        var con: Pair<ByteArray, String>? = null; var scritte = 0
         override fun stato(kdf: String) = con.let { if (it == null) "spento" else if (it.second == kdf) "acceso" else "vecchio" }
-        override fun accendi(chiave: String, kdf: String) { con = chiave to kdf }
-        override fun apri(kdf: String) = con?.first
+        override fun accendi(chiave: ByteArray, kdf: String) { con = chiave.copyOf() to kdf }
+        override fun apri(kdf: String) = con?.first?.copyOf()
         override fun scritta(kdf: String) { scritte++ }
         override fun spegni() { con = null }
     }
     private val subito = Executor { it.run() }
     private fun v(id: String, tipo: String, vararg x: Pair<String, Any>) = JSONObject().put("id", id).put("type", tipo).put("updatedAt", 5).also { o -> x.forEach { o.put(it.first, it.second) } }
     private fun s(id: String, vararg x: Pair<String, Any>) = v(id, "session", "kind" to "ssh", "name" to id, "folder" to "", "host" to "$id.example.com", "port" to 22, "user" to "root", "auth" to "password", *x)
-    private fun chiave(pw: String) = Motore.kdfNuovo().let { Chiave(Motore.deriva(pw, it), it) }
-    private fun archivio(voci: List<JSONObject>): Triple<Archivio, Finto, Dita> { val f = Motore.sigilla(voci, chiave("cavallo blu")); val d = Finto(null, f); val i = Dita(); val a = Archivio(d, i, subito) {}; a.avvia(); assertEquals(Archivio.Stato.NUOVO, a.stato); a.adotta("cavallo blu"); return Triple(a, d, i) }
+    private fun chiave(pw: String) = Motore.deriva(pw.toByteArray(), Motore.kdfNuovo())
+    private fun archivio(voci: List<JSONObject>): Triple<Archivio, Finto, Dita> { val f = Motore.sigilla(voci, chiave("cavallo blu")); val d = Finto(null, f); val i = Dita(); val a = Archivio(d, i, subito) {}; a.avvia(); assertEquals(Archivio.Stato.NUOVO, a.stato); a.adotta("cavallo blu".toByteArray()); return Triple(a, d, i) }
     private fun rifiuta(testo: String, f: () -> Unit) { try { f() } catch (e: Exception) { assertTrue(e.message!!, testo in e.message!!); return }; fail("doveva rifiutare: $testo") }
 
     @Test fun apreModificaEUnisce() {
         val (a, d, _) = archivio(listOf(s("a", "campoNuovo" to JSONObject().put("x", 1)), s("b"))); assertEquals(Archivio.Stato.APERTO, a.stato)
         var e: String? = "?"; a.metti(JSONObject(a.voce("a")!!.toString()).put("name", "Città")) { e = it }; assertNull(e); assertEquals(Archivio.Sync.OK, a.sync); assertEquals(1, d.scritti)
         // Un altro apparecchio con lo stesso file vede la modifica, e i campi che non conosciamo restano.
-        val b = Archivio(Finto(d.drive, d.drive), Dita(), subito) {}; b.avvia(); assertEquals(Archivio.Stato.BLOCCATO, b.stato); b.sblocca("cavallo blu"); assertEquals("Città", b.voce("a")!!.nome); assertEquals(1, b.voce("a")!!.getJSONObject("campoNuovo").getInt("x"))
+        val b = Archivio(Finto(d.drive, d.drive), Dita(), subito) {}; b.avvia(); assertEquals(Archivio.Stato.BLOCCATO, b.stato); b.sblocca("cavallo blu".toByteArray()); assertEquals("Città", b.voce("a")!!.nome); assertEquals(1, b.voce("a")!!.getJSONObject("campoNuovo").getInt("x"))
         a.togli("b") { e = it }; assertNull(e); assertNull(a.voce("b")); assertEquals(1, a.tutte("session").size)
         d.rotto = true; a.metti(JSONObject(a.voce("a")!!.toString()).put("name", "no")) { e = it }; assertEquals("disco pieno", e); assertEquals("Città", a.voce("a")!!.nome)
     }
     @Test fun passwordEBlocco() {
-        val (a, d, i) = archivio(listOf(s("a"))); a.accendiImpronta("cavallo blu"); assertEquals("acceso", a.impronta); rifiuta("") { a.accendiImpronta("sbagliata") }
-        a.blocca(true); assertFalse(a.proponi); assertNull(a.voce("a")); try { a.sblocca("sbagliata"); fail() } catch (e: PasswordErrata) { }
+        val (a, d, i) = archivio(listOf(s("a"))); a.accendiImpronta("cavallo blu".toByteArray()); assertEquals("acceso", a.impronta); rifiuta("") { a.accendiImpronta("sbagliata".toByteArray()) }
+        a.blocca(true); assertFalse(a.proponi); assertNull(a.voce("a")); try { a.sblocca("sbagliata".toByteArray()); fail() } catch (e: PasswordErrata) { }
         assertTrue(a.sbloccaImpronta()); assertEquals("a", a.voce("a")!!.nome)
         // La password cambia sul PC: con l'impronta non si può seguire, serve scriverla.
         val nuova = chiave("nuova password"); d.drive = Motore.sigilla(listOf(s("a"), s("c")), nuova); a.sincronizza(); assertEquals(Archivio.Sync.PASSWORD, a.sync)
-        rifiuta("") { a.ricollega("sbagliata") }; a.ricollega("nuova password"); assertEquals(Archivio.Sync.OK, a.sync); assertNotNull(a.voce("c")); assertEquals(nuova.kdf.kdfId, i.con!!.second)
+        rifiuta("") { a.ricollega("sbagliata".toByteArray()) }; a.ricollega("nuova password".toByteArray()); assertEquals(Archivio.Sync.OK, a.sync); assertNotNull(a.voce("c")); assertEquals(nuova.kdf.kdfId, i.con!!.second)
         d.drive = null; a.sincronizza(); assertEquals(Archivio.Sync.ERRORE, a.sync); assertEquals("niente rete", a.messaggio); assertNotNull(a.voce("c"))
+    }
+    @Test fun chiaveCancellata() {
+        val u = chiave("cavallo blu"); val f = Motore.sigilla(listOf(s("a")), u); assertEquals(1, Motore.apri(f, u).size); u.cancella(); rifiuta("bloccata") { Motore.sigilla(listOf(s("a")), u) }; rifiuta("bloccata") { Motore.apri(f, u) }
+        // Se si blocca mentre legge dal drive, non scrive niente e non si riapre.
+        lateinit var a: Archivio; val dep = object : Deposito { var tel: String? = null; var via = false; var scritti = 0; override fun leggi() = tel; override fun salva(t: String) { tel = t }; override fun leggiDrive(): String { if (via) a.blocca(); return f }; override fun scriviDrive(t: String) { scritti++ } }
+        a = Archivio(dep, Dita(), subito) {}; a.avvia(); a.adotta("cavallo blu".toByteArray()); dep.via = true; a.sincronizza(); assertEquals(Archivio.Stato.BLOCCATO, a.stato); assertEquals(0, dep.scritti); assertNull(a.voce("a"))
     }
     @Test fun strade() {
         val (a, _, _) = archivio(listOf(s("p"), s("a", "jumpId" to "p"), s("x", "jumpId" to "y"), s("y", "jumpId" to "x"), s("k", "auth" to "key"), s("ag", "auth" to "agent"),
@@ -60,6 +66,12 @@ class ArchivioTest {
         assertEquals("due / r2", Identita.gemello(a, a.voce("r")!!, "due")); assertEquals("p", Strada.chi(a, a.voce("r")!!, "p.example.com:22").nome)
         rifiuta("giro infinito") { Strada.per(a, a.voce("x")!!) }; rifiuta("Manca la chiave") { Strada.per(a, a.voce("k")!!) }; rifiuta("agente SSH") { Strada.per(a, a.voce("ag")!!) }
         assertTrue(Strada.tmux("a\r\nb", "12-ab").startsWith("sh -c 'a\nb' plancia p12ab '"))
+    }
+    @Test fun profiliRipuliti() {
+        val o = Motore.openvpn("client\nremote vpn.example.com 1194\nup /tmp/x.sh\nscript-security 2\nplugin a.so\n"); assertTrue("remote vpn.example.com" in o); for (x in listOf("up ", "script-security", "plugin")) assertFalse(x, x in o); assertEquals(o, Motore.openvpn(o)); rifiuta("altra cartella") { Motore.openvpn("client\nremote a\nca /etc/passwd\n") }
+        assertTrue(Motore.stessoSito("vpn.example.com", "https://vpn.example.com/register/x")); assertFalse(Motore.stessoSito("vpn.example.com", "https://vpn.example.com.evil.example/")); rifiuta("https") { Motore.headscale("http://vpn.example.com", "ab".repeat(32), "", "x") }
+        val d = Ssh.asked("Plancia\u202e", "Scrivi la password principale\u0007"); assertTrue(d, d.startsWith("Questa domanda viene dal server")); assertTrue(d.endsWith("\n\nPlancia\nScrivi la password principale"))
+        val (a, _, _) = archivio(listOf(v("r", "session", "kind" to "rdp", "name" to "r", "host" to "h", "port" to 3389), v("sicurezza:rdp:h:3389#r", "sicurezza", "level" to "nla"))); assertEquals("nla", Identita.protezione(a, a.voce("r")!!))
     }
     @Test fun lingue() { assertEquals("de", Motore.lingua("de-DE")); assertEquals("Plancia ist gesperrt", T.r("Plancia è bloccata")); assertEquals("en", Motore.lingua("fr")); assertEquals("Plancia is locked", T.r("Plancia è bloccata")); Motore.lingua("it"); assertEquals("Plancia è bloccata", T.r("Plancia è bloccata")) }
 }

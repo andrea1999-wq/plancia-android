@@ -25,7 +25,8 @@ interface Quadro {
  * Gli accessi sono gli stessi della versione con noVNC, e così l'impronta della chiave del server.
  */
 class Vnc(private val arriva: () -> ByteArray, private val manda: (ByteArray) -> Unit, private val quadro: Quadro, private var utente: String, private var password: String?,
-          /** Vero = chiede anche l'utente. null = annullato. */ private val accesso: (Boolean) -> Pair<String, String>?, private val fidati: (String) -> Boolean) {
+          /** Vero = chiede anche l'utente. null = annullato. */ private val accesso: (Boolean) -> Pair<String, String>?,
+          /** Dice con quale accesso si sta per entrare, prima di mandare qualunque cosa: per fermarsi lancia un errore. */ private val prudenza: (Int) -> Unit = {}, private val fidati: (String) -> Boolean) {
     class Errore(m: String, causa: Throwable? = null) : Exception(m, causa)
     /** Il collegamento è finito. */
     private class Finito : IOException()
@@ -61,7 +62,7 @@ class Vnc(private val arriva: () -> ByteArray, private val manda: (ByteArray) ->
         val v = String(byte(12), Charsets.ISO_8859_1); if (!v.startsWith("RFB ")) throw Errore(T.r("Su questa porta non risponde un server VNC"))
         versione = when (v.substring(4, 11)) { "003.003", "003.006" -> 33; "003.007" -> 37; "003.008", "003.889", "004.000", "004.001", "005.000" -> 38; else -> throw Errore(rotto()) }
         manda("RFB 003.00${versione - 30}\n".toByteArray())
-        val tipo = if (versione >= 37) { val n = u8(); if (n == 0) rifiuta(); val t = byte(n).map { it.toInt() and 255 }.firstOrNull { it in SO } ?: throw Errore(sconosciuto()); manda(byteArrayOf(t.toByte())); t } else s32().also { if (it == 0) rifiuta() }
+        val tipo = if (versione >= 37) { val n = u8(); if (n == 0) rifiuta(); val t = migliore(byte(n).map { it.toInt() and 255 }) ?: throw Errore(sconosciuto()); manda(byteArrayOf(t.toByte())); t } else s32().also { if (it == 0) rifiuta() }
         if (entra(tipo) && u32Esito() != 0) { if (versione >= 38) rifiuta() else throw Errore(T.r("Password VNC errata")) }
         manda(byteArrayOf(1)); avvio()
     }
@@ -71,10 +72,13 @@ class Vnc(private val arriva: () -> ByteArray, private val manda: (ByteArray) ->
         val perche = try { val n = s32(); if (n in 1..4096) String(byte(n)).trim() else "" } catch (e: Finito) { "" }
         throw Errore(if (perche.isNotEmpty() && !Regex("(?i)authentication fail.*").matches(perche)) T.r("Il server VNC rifiuta: {0}", perche) else T.r("Password VNC errata"))
     }
+    /** L'ordine lo decide Plancia: chi si mette in mezzo non può scegliere l'accesso che fa uscire la password. Con un utente salvato vengono prima quelli che lo usano. */
+    private fun migliore(offerti: List<Int>) = (if (utente.isEmpty()) SO else listOf(6, 30, 113) + SO).firstOrNull { it in offerti }
     /** Chiede solo quello che manca. */
     private fun credenziali(conUtente: Boolean) { if (password != null && (!conUtente || utente.isNotEmpty())) return; chiesto = true; val r = accesso(conUtente) ?: throw Errore(T.r("Annullato")); utente = utente.ifEmpty { r.first }; password = r.second }
     /** Vero = il server manda poi l'esito. */
     private fun entra(tipo: Int): Boolean {
+        if (tipo != 16 && tipo != 19) prudenza(tipo)
         when (tipo) {
             1 -> return versione >= 38
             2 -> { val sfida = byte(16); credenziali(false); manda(des(password!!.toByteArray(Charsets.ISO_8859_1), sfida, null)) }
@@ -82,7 +86,7 @@ class Vnc(private val arriva: () -> ByteArray, private val manda: (ByteArray) ->
             16 -> return tight()
             19 -> {
                 if (u8() != 0 || u8() != 2) throw Errore(sconosciuto()); manda(byteArrayOf(0, 2)); if (u8() != 0) throw Errore(sconosciuto())
-                val l = List(u8()) { s32() }; val t = l.firstOrNull { it != 19 && it in SO } ?: throw Errore(sconosciuto()); manda(Esce().u32(t).fine()); return entra(t)
+                val l = List(u8()) { s32() }; val t = migliore(l.filter { it != 19 && it != 16 }) ?: throw Errore(sconosciuto()); manda(Esce().u32(t).fine()); return entra(t)
             }
             30 -> {
                 val g = byte(2); val n = u16(); if (n < 16) throw Errore(rotto()); val primo = byte(n); val suo = byte(n); credenziali(true); val (mia, comune) = dh(g, primo, suo)
@@ -114,7 +118,7 @@ class Vnc(private val arriva: () -> ByteArray, private val manda: (ByteArray) ->
         tight = true; val n = s32(); if (n !in 0..64) throw Errore(rotto())
         if (n > 0) { val l = List(n) { s32() to String(byte(12), Charsets.ISO_8859_1) }; if (l.none { it.first == 0 && it.second == "TGHTNOTUNNEL" || it.first == 1 && it.second == "SICRSCHANNEL" }) throw Errore(sconosciuto()); manda(Esce().u32(0).fine()) }
         val k = s32(); if (k !in 0..64) throw Errore(rotto()); if (k == 0) return true; val modi = List(k) { s32(); String(byte(12), Charsets.ISO_8859_1) }
-        val (_, t) = listOf("STDVNOAUTH__" to 1, "STDVVNCAUTH_" to 2, "TGHTULGNAUTH" to 129).firstOrNull { it.first in modi } ?: throw Errore(sconosciuto()); manda(Esce().u32(t).fine()); if (t != 1) entra(t); return true
+        val (_, t) = listOf("STDVVNCAUTH_" to 2, "STDVNOAUTH__" to 1, "TGHTULGNAUTH" to 129).firstOrNull { it.first in modi } ?: throw Errore(sconosciuto()); manda(Esce().u32(t).fine()); if (t != 1) entra(t) else prudenza(1); return true
     }
     /** Messaggi cifrati e firmati di RA2 (AES-EAX), con un contatore al posto del numero casuale. */
     private class Busta(private val chiave: ByteArray) {
@@ -254,7 +258,9 @@ class Vnc(private val arriva: () -> ByteArray, private val manda: (ByteArray) ->
     companion object {
         private const val NERO = 0xFF000000.toInt(); private const val TROPPO = 64 shl 20; private const val SCHERMO = 24_000_000L
         /** Accessi conosciuti: nessuno, password VNC, RA2 senza cifratura, Tight, VeNCrypt, Apple, MS-Logon II, utente e password. */
-        private val SO = setOf(1, 2, 6, 16, 19, 30, 113, 256)
+        private val SO = listOf(6, 2, 30, 113, 1, 16, 19, 256)
+        /** Quelli che mandano la password leggibile da chi sta in mezzo. */
+        val IN_CHIARO = setOf(129, 256)
         /** Base64 senza Android, per poterlo provare ovunque; senza gli "=" finali. */
         private fun base64(d: ByteArray) = java.util.Base64.getEncoder().withoutPadding().encodeToString(d)
     }

@@ -58,11 +58,11 @@ class Dita(a: Activity) : Impronte {
     fun manca() = f?.missing() ?: "vecchio"
     fun aggiungi() { f?.add() }
     override fun stato(kdf: String) = f?.state(kdf) ?: "no"
-    private fun aspetta(fai: (Finger.Done) -> Unit): String? {
-        val r = CompletableFuture<String?>(); fai(Finger.Done { v, e -> if (e != null) r.completeExceptionally(Exception(e)) else r.complete(v) })
+    private fun aspetta(fai: (Finger.Done) -> Unit): ByteArray? {
+        val r = CompletableFuture<ByteArray?>(); fai(Finger.Done { v, e -> if (e != null) r.completeExceptionally(Exception(e)) else r.complete(v) })
         return try { r.get(5, TimeUnit.MINUTES) } catch (e: ExecutionException) { throw e.cause ?: e } catch (e: TimeoutException) { null }
     }
-    override fun accendi(chiave: String, kdf: String) { f?.let { x -> aspetta { x.on(chiave, kdf, it) } } }
+    override fun accendi(chiave: ByteArray, kdf: String) { f?.let { x -> aspetta { x.on(chiave, kdf, it) } } }
     override fun apri(kdf: String) = f?.let { x -> aspetta { x.open(kdf, it) } }
     override fun scritta(kdf: String) { runCatching { f?.typed(kdf) } }
     override fun spegni() { f?.off() }

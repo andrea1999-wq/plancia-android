@@ -5,6 +5,7 @@ import java.net.Socket;
 import java.nio.ByteBuffer;
 import java.security.*;
 import java.security.cert.X509Certificate;
+import java.util.Arrays;
 import javax.net.ssl.*;
 
 /** TLS sopra un collegamento qualunque, anche dentro un server ponte: niente porte aperte sul telefono. */
@@ -35,6 +36,14 @@ final class Tls {
     }
   }
   String print() throws IOException { try { return Ssh.fingerprint(e.getSession().getPeerCertificates()[0].getEncoded()); } catch (GeneralSecurityException x) { throw new IOException(x); } }
+  /** Il certificato vale come in un browser: autorità conosciuta dal telefono, intestato a quel nome, non scaduto? */
+  boolean valid(String host) {
+    try {
+      java.security.cert.Certificate[] c = e.getSession().getPeerCertificates(); java.security.cert.X509Certificate[] l = Arrays.copyOf(c, c.length, java.security.cert.X509Certificate[].class);
+      TrustManagerFactory f = TrustManagerFactory.getInstance(TrustManagerFactory.getDefaultAlgorithm()); f.init((KeyStore) null); boolean ok = false; for (TrustManager t : f.getTrustManagers()) if (t instanceof X509TrustManager) { ((X509TrustManager) t).checkServerTrusted(l, "UNKNOWN"); ok = true; }
+      return ok && HttpsURLConnection.getDefaultHostnameVerifier().verify(host, e.getSession());
+    } catch (Exception x) { return false; }
+  }
   private void tasks() { for (Runnable r; (r = e.getDelegatedTask()) != null; ) r.run(); }
   private synchronized SSLEngineResult.HandshakeStatus wrap(ByteBuffer src) throws IOException { wire.clear(); SSLEngineResult r = e.wrap(src, wire); wire.flip(); if (wire.hasRemaining()) { d.out.write(wire.array(), 0, wire.remaining()); d.out.flush(); } if (r.getStatus() == SSLEngineResult.Status.CLOSED && src.hasRemaining()) throw new IOException("chiuso"); return r.getHandshakeStatus(); }
   /** Un passo di lettura; null = il collegamento è finito. */

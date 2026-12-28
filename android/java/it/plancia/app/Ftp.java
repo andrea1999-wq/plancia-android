@@ -9,7 +9,7 @@ import javax.net.ssl.SSLContext;
 /** FTP e FTPS, con le stesse regole della versione per PC. */
 public final class Ftp extends Files {
   private final Way way; private final String host, user, password; private final int port; private final boolean implicit; private SSLContext tls; private String print = ""; private boolean latin, mlst, unix = true;
-  private Way.Duct ctl; private InputStream in; private boolean busy; private long used;
+  private Way.Duct ctl; private Tls last; private InputStream in; private boolean busy; private long used;
   private static final class Reply { int code; String text; }
 
   /** `mode`: "implicit", "none" o vuoto (TLS se il server lo sa fare, altrimenti si chiede). */
@@ -22,7 +22,10 @@ public final class Ftp extends Files {
         // Se l'altra volta cifrava, qualcuno in mezzo potrebbe aver tolto la cifratura per leggere la password.
         if (now == null && way.ui.known("ftp:" + label) != null) throw new Way.Trouble(T.r("{0} prima cifrava la connessione e adesso dice di non saperlo fare: qualcuno potrebbe essersi messo in mezzo. La password non è stata inviata. Se il cambio è voluto, scegli \"Cifratura: Nessuna\" nella sessione.", label));
         if (now == null) { if (way.ui.ask(T.r("Collegarsi a {0} senza cifratura?", name), T.r("Questo server FTP non sa cifrare: password e file viaggiano in chiaro e chi sta sulla stessa rete può leggerli. Se puoi, usa SFTP."), new String[0], new boolean[0]) == null) throw cancelled(); tls = null; }
-        else { String k = way.ui.known("ftp:" + label); if (!now.equals(k) && !way.ui.trust("ftp:" + label, k, now)) throw new Way.Trouble(T.r("Certificato di {0} non accettato", label)); print = now; }
+        else { String k = way.ui.known("ftp:" + label); boolean same = now.equals(k);
+          // Certificato rinnovato (Let's Encrypt lo fa ogni due mesi): se è valido e intestato a questo nome vale come in un browser. L'avviso resta per i casi sospetti.
+          if (!same && k != null && last != null && last.valid(host)) { way.ui.renewed("ftp:" + label, now); same = true; } last = null;
+          if (!same && !way.ui.trust("ftp:" + label, k, now)) throw new Way.Trouble(T.r("Certificato di {0} non accettato", label)); print = now; }
         hang();
       }
       dial();
@@ -53,7 +56,7 @@ public final class Ftp extends Files {
   }
   private Way.Trouble noTls(IOException e) { return new Way.Trouble(T.r("TLS con il server FTP non riuscito: {0}", String.valueOf(e.getMessage()))); }
   // Per i dati si riusa la sessione TLS dei comandi (stesso nome e porta): molti server lo pretendono.
-  private Tls wrap(Way.Duct d) throws IOException { try { return new Tls(d, tls, host, port, "TLSv1.2"); } catch (Way.Trouble e) { throw e; } catch (IOException e) { throw noTls(e); } }
+  private Tls wrap(Way.Duct d) throws IOException { try { return last = new Tls(d, tls, host, port, "TLSv1.2"); } catch (Way.Trouble e) { throw e; } catch (IOException e) { throw noTls(e); } }
   private void hello() throws IOException {
     // Memoria delle sessioni nuova a ogni collegamento: Android riproporrebbe quella più vecchia, che qui non vale più.
     if (tls != null) tls = Tls.any();

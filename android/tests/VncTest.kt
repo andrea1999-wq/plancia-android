@@ -39,6 +39,20 @@ class VncTest {
             var chiesto: Boolean? = null; Filo(f.getInt(t), if (t == "2") "" else u, null, { chiesto = it; "" to p }).apri().s.close(); assertEquals("chiede l'utente con $t", t != "2", chiesto); assertThrows(Vnc.Errore::class.java) { Filo(f.getInt(t), "", null).apri() }
         }
     }
+    /** Chi si mette in mezzo sceglie cosa offrire: Plancia prende il più sicuro, e prima di mandare qualunque cosa chiede se va bene. */
+    @Test fun sceltePrudenti() {
+        fun prova(offerti: ByteArray, utente: String = ""): Pair<Int, String> {
+            java.net.ServerSocket(0, 1, java.net.InetAddress.getByName("127.0.0.1")).use { l ->
+                val visto = java.util.concurrent.CompletableFuture<String>()
+                Thread { try { l.accept().use { c -> c.soTimeout = 3000; val i = c.getInputStream(); c.getOutputStream().write("RFB 003.008\n".toByteArray() + byteArrayOf(offerti.size.toByte()) + offerti); i.readNBytes(12); val t = i.read(); if (t == 19) { c.getOutputStream().write(byteArrayOf(0, 2)); i.readNBytes(2); c.getOutputStream().write(byteArrayOf(0, 1, 0, 0, 1, 0)); i.readNBytes(4) }; visto.complete("$t:" + String(i.readAllBytes(), Charsets.ISO_8859_1)) } } catch (e: Exception) { visto.complete("errore $e") } }.start()
+                var tipo = 0; Socket("127.0.0.1", l.localPort).use { s -> val b = ByteArray(500); val v = Vnc({ val n = s.getInputStream().read(b); if (n < 0) ByteArray(0) else b.copyOf(n) }, { s.getOutputStream().write(it) }, Immagine { }, utente, "segreta", { null }, { tipo = it; throw Vnc.Errore("fermo") }) { true }; assertEquals("fermo", assertThrows(Vnc.Errore::class.java) { v.collega() }.message) }
+                return tipo to visto.get()
+            }
+        }
+        T.words = emptyMap(); assertEquals(6 to "6:", prova(byteArrayOf(2, 1, 19, 6))); assertEquals(2 to "2:", prova(byteArrayOf(1, 30, 2))); assertEquals(30 to "30:", prova(byteArrayOf(1, 2, 30), "mario")); assertEquals(1 to "1:", prova(byteArrayOf(19, 1)))
+        // VeNCrypt con la sola password in chiaro: ci si ferma prima di scriverla.
+        assertEquals(256 to "19:", prova(byteArrayOf(19), "mario")); assertTrue(256 in Vnc.IN_CHIARO && 129 in Vnc.IN_CHIARO && 2 !in Vnc.IN_CHIARO)
+    }
     /** Gli accenti si controllano sui byte: TigerVNC aggiunge al volo i tasti che non ha, e il browser dall'altra parte a volte ne perde uno. */
     @Test fun byteGiusti() {
         assumeTrue(porte != null); val x = Filo(porte!!.getJSONObject("finti").getInt("2"), "", porte.getString("password")).apri(); x.aspetta("schermo") { x.i.larga == 64 }

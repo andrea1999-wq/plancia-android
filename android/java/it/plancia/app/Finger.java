@@ -21,7 +21,7 @@ import org.json.*;
  */
 @TargetApi(30)
 final class Finger {
-  interface Done { /** Tutti e due null = l'utente ha annullato. */ void go(String value, String error); }
+  interface Done { /** Tutti e due null = l'utente ha annullato. */ void go(byte[] value, String error); }
   private static final String ALIAS = "impronta"; private static final long MONTH = 30L * 86_400_000; private final Activity app; private final File file;
   Finger(Activity a) { app = a; file = new File(a.getFilesDir(), "impronta.json"); }
   static boolean here() { return Build.VERSION.SDK_INT >= 30; }
@@ -45,19 +45,24 @@ final class Finger {
   /** La password principale è stata appena scritta: i 30 giorni ripartono. */
   void typed(String kdf) throws IOException, JSONException { JSONObject o = saved(); if (o != null && kdf.equals(o.optString("kdf"))) save(o.put("at", System.currentTimeMillis())); }
 
-  void on(String key, String kdf, Done d) {
+  void on(byte[] key, String kdf, Done back) {
+    byte[] raw = key.clone(); Done d = (v, e) -> { Arrays.fill(raw, (byte) 0); back.go(v, e); };
     try {
       off(); KeyGenerator g = KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, "AndroidKeyStore");
-      g.init(new KeyGenParameterSpec.Builder(ALIAS, KeyProperties.PURPOSE_ENCRYPT | KeyProperties.PURPOSE_DECRYPT).setKeySize(256).setBlockModes(KeyProperties.BLOCK_MODE_GCM).setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE).setUserAuthenticationRequired(true).setUserAuthenticationParameters(0, KeyProperties.AUTH_BIOMETRIC_STRONG).setInvalidatedByBiometricEnrollment(true).build());
-      Cipher c = Cipher.getInstance("AES/GCM/NoPadding"); c.init(Cipher.ENCRYPT_MODE, g.generateKey());
-      ask(c, T.r("Conferma con l'impronta"), T.r("Da adesso Plancia si sblocca così."), T.r("Annulla"), d, () -> { c.updateAAD(kdf.getBytes(StandardCharsets.UTF_8)); byte[] raw = Base64.getDecoder().decode(key), x = c.doFinal(raw); Arrays.fill(raw, (byte) 0); save(new JSONObject().put("kdf", kdf).put("iv", Base64.getEncoder().encodeToString(c.getIV())).put("data", Base64.getEncoder().encodeToString(x)).put("at", System.currentTimeMillis())); return "ok"; });
+      Cipher c = Cipher.getInstance("AES/GCM/NoPadding"); c.init(Cipher.ENCRYPT_MODE, make(g));
+      ask(c, T.r("Conferma con l'impronta"), T.r("Da adesso Plancia si sblocca così."), T.r("Annulla"), d, () -> { c.updateAAD(kdf.getBytes(StandardCharsets.UTF_8)); byte[] x = c.doFinal(raw); save(new JSONObject().put("kdf", kdf).put("iv", Base64.getEncoder().encodeToString(c.getIV())).put("data", Base64.getEncoder().encodeToString(x)).put("at", System.currentTimeMillis())); return new byte[0]; });
     } catch (Exception e) { off(); d.go(null, T.r("Il telefono non riesce a usare l'impronta: {0}", why(e))); }
+  }
+  /** Meglio un chip di sicurezza a parte (StrongBox); molti telefoni non ce l'hanno e resta l'area protetta del processore. */
+  private static SecretKey make(KeyGenerator g) throws java.security.GeneralSecurityException {
+    KeyGenParameterSpec.Builder b = new KeyGenParameterSpec.Builder(ALIAS, KeyProperties.PURPOSE_ENCRYPT | KeyProperties.PURPOSE_DECRYPT).setKeySize(256).setBlockModes(KeyProperties.BLOCK_MODE_GCM).setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE).setUserAuthenticationRequired(true).setUserAuthenticationParameters(0, KeyProperties.AUTH_BIOMETRIC_STRONG).setInvalidatedByBiometricEnrollment(true);
+    try { g.init(b.setIsStrongBoxBacked(true).build()); return g.generateKey(); } catch (java.security.ProviderException e) { g.init(b.setIsStrongBoxBacked(false).build()); return g.generateKey(); }
   }
   void open(String kdf, Done d) {
     try {
       JSONObject o = saved(); if (o == null || !state(kdf).equals("acceso")) { d.go(null, null); return; } KeyStore k = KeyStore.getInstance("AndroidKeyStore"); k.load(null); SecretKey key = (SecretKey) k.getKey(ALIAS, null); if (key == null) throw new KeyPermanentlyInvalidatedException();
       Cipher c = Cipher.getInstance("AES/GCM/NoPadding"); c.init(Cipher.DECRYPT_MODE, key, new GCMParameterSpec(128, Base64.getDecoder().decode(o.getString("iv")))); byte[] data = Base64.getDecoder().decode(o.getString("data"));
-      ask(c, T.r("Sblocca Plancia"), null, T.r("Usa la password"), d, () -> { c.updateAAD(kdf.getBytes(StandardCharsets.UTF_8)); byte[] raw = c.doFinal(data); String s = Base64.getEncoder().encodeToString(raw); Arrays.fill(raw, (byte) 0); return s; });
+      ask(c, T.r("Sblocca Plancia"), null, T.r("Usa la password"), d, () -> { c.updateAAD(kdf.getBytes(StandardCharsets.UTF_8)); return c.doFinal(data); });
     } catch (KeyPermanentlyInvalidatedException | java.security.UnrecoverableKeyException e) { off(); d.go(null, T.r("Le impronte del telefono sono cambiate: scrivi la password, poi riaccendi lo sblocco con l'impronta")); }
     catch (Exception e) { d.go(null, T.r("Il telefono non riesce a usare l'impronta: {0}", why(e))); }
   }
@@ -73,5 +78,5 @@ final class Finger {
       } catch (RuntimeException e) { d.go(null, T.r("Il telefono non riesce a usare l'impronta: {0}", why(e))); }
     });
   }
-  private interface Callable { String go() throws Exception; }
+  private interface Callable { byte[] go() throws Exception; }
 }

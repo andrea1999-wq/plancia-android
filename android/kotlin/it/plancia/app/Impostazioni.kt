@@ -29,12 +29,14 @@ class Impostazioni(m: MainActivity) : Pagina(m) {
     }
     private fun scelta(nome: String, voci: List<String>, i: Int, ora: String, nota: String?, fai: (Int) -> Unit) = v.etichetta(nome, v.testo(ora, 16).apply { minHeight = v.dp(48); gravity = Gravity.CENTER_VERTICAL; setPadding(v.dp(14), 0, v.dp(14), 0); background = v.tocco(v.tondo(Colori.CARTA, 13, Colori.LINEA), 13); setCompoundDrawablesWithIntrinsicBounds(null, null, v.icona("apre", 16), null); setOnClickListener { m.scegli(nome, voci, i, fai) } }, nota)
     private fun corpoA(n: Int) { m.pref.corpo = n; aggiorna() }
-    /** Per accendere lo sblocco con l'impronta si scrive di nuovo la password: la chiave in chiaro non resta mai in memoria. */
+    /** Per accendere lo sblocco con l'impronta si scrive di nuovo la password: così lo può fare solo chi la conosce, non chi trova il telefono aperto. */
     private fun impronta(si: Boolean) {
         if (!si) return m.archivia({ a.spegniImpronta() }) { m.avvisa(T.r("Sblocco con l'impronta spento")) }
-        m.chiedi(Domanda(T.r("Sblocca con l'impronta"), campi = listOf(Domanda.Campo(T.r("Password principale"), true)), ok = T.r("Continua")) { r ->
-            if (r == null) aggiorna() else m.archivia({ a.accendiImpronta(r[0]) }, { m.avvisa(it.message ?: ""); aggiorna() }) { if (a.impronta == "acceso") m.avvisa(T.r("Fatto: da adesso Plancia si sblocca con l'impronta")); aggiorna() }
-        })
+        aggiorna(); m.foglio { chiudi ->
+            val pw = v.campo(tipo = Vista.Scrive.PASSWORD, fondo = Colori.FONDO)
+            fun vai() { if (pw.text.isEmpty()) return; val p = v.prendi(pw); chiudi(); m.archivia({ try { a.accendiImpronta(p) } finally { p.fill(0) } }, { m.avvisa(it.message ?: ""); aggiorna() }) { if (a.impronta == "acceso") m.avvisa(T.r("Fatto: da adesso Plancia si sblocca con l'impronta")); aggiorna() } }
+            v.alla(pw, ::vai); v.colonna(v.testo(T.r("Sblocca con l'impronta"), 19, forte = true), v.etichetta(T.r("Password principale"), pw), v.fila(v.bottone(T.r("Annulla")) { chiudi() }, v.bottone(T.r("Continua"), Vista.Tipo.PIENO, fai = ::vai), spazio = 10).apply { gravity = Gravity.END }, spazio = 16)
+        }
     }
 }
 
@@ -48,11 +50,12 @@ class Licenze(m: MainActivity, testo: String) : Pagina(m) {
 
 /** Versioni nuove. Vale solo ciò che è firmato con la chiave di Plancia. */
 object Novita {
+    private fun giorno(d: String) = try { java.time.LocalDate.parse(d).format(java.time.format.DateTimeFormatter.ofLocalizedDate(java.time.format.FormatStyle.MEDIUM)) } catch (e: java.time.DateTimeException) { null }
     /** `zitto`: da sola, al massimo ogni 6 ore; la stessa versione non si propone due volte e gli errori non si mostrano. */
     fun cerca(m: MainActivity, zitto: Boolean) {
         if (zitto && System.currentTimeMillis() - m.pref.cercato < 6 * 3_600_000L) return; if (!zitto) m.avvisa(T.r("Cerco…"))
-        m.lavora({ Update.look(m.versione) }, { if (!zitto) m.avvisa(it.message ?: "") }) { u ->
-            m.pref.cercato = System.currentTimeMillis(); if (u == null) { if (!zitto) m.avvisa(T.r("Hai l'ultima versione.")); return@lavora }; if (zitto && m.pref.proposta == u.version) return@lavora
+        m.lavora({ Update.look() }, { if (!zitto) m.avvisa(it.message ?: "") }) { u ->
+            m.pref.cercato = System.currentTimeMillis(); if (!u.newer(m.versione)) { if (!zitto) m.avvisa(giorno(u.day)?.let { T.r("Hai l'ultima versione, uscita il {0}.", it) } ?: T.r("Hai l'ultima versione.")); return@lavora }; if (zitto && m.pref.proposta == u.version) return@lavora
             m.pref.proposta = u.version; m.conferma(T.r("È pronta la {0}.", u.version), u.notes, T.r("Aggiorna")) { m.avvisa(T.r("Scarico la {0}…", u.version)); m.lavora({ u.install(m) }) {} }
         }
     }

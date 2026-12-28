@@ -49,7 +49,10 @@ class Cartella(private val m: MainActivity, val s: JSONObject, private val utent
     fun annulla() { ferma = true }
     private fun avanti(nome: String, tutti: Long): Files.Progress { val g = giro; var ultimo = 0L; return Files.Progress { n -> val t = SystemClock.uptimeMillis(); if (t - ultimo > 200 || n == tutti) { ultimo = t; m.runOnUiThread { if (g == giro) { fa = ""; lavoro = Lavoro(nome, n, tutti); m.aggiorna() } } }; !ferma && g == giro } }
     /** Se qualcosa va storto non resta un file a metà. */
-    fun scarica(e: Files.Entry, u: Uri) = fai { x -> val r = m.contentResolver; try { (r.openOutputStream(u, "w") ?: throw IOException(T.r("Salvataggio non riuscito"))).use { x.get(dentro(e.name), it, avanti(e.name, e.size)) } } catch (p: Exception) { runCatching { DocumentsContract.deleteDocument(r, u) }; throw p }; T.r("{0} scaricato", e.name) }
+    fun scarica(e: Files.Entry, u: Uri) = fai { x -> val r = m.contentResolver; try {
+        val passo = avanti(e.name, e.size); var arrivati = 0L; (r.openOutputStream(u, "w") ?: throw IOException(T.r("Salvataggio non riuscito"))).use { x.get(dentro(e.name), it) { n -> arrivati = n; passo.at(n) } }
+        // Un canale tagliato a metà non deve sembrare un file completo. Un file che nel frattempo cresce va bene.
+        if (arrivati < e.size && !e.link) throw IOException(T.r("{0} è arrivato incompleto: riprova", e.name)) } catch (p: Exception) { runCatching { DocumentsContract.deleteDocument(r, u) }; throw p }; T.r("{0} scaricato", e.name) }
     fun carica(l: List<Uri>) = fai { x ->
         for (u in l) {
             val r = m.contentResolver; val n = (r.colonna(u, OpenableColumns.DISPLAY_NAME) ?: "file").replace(Regex("[/\\x00-\\x1f]"), "_"); var t = r.colonna(u, OpenableColumns.SIZE)?.toLongOrNull() ?: -1; var copia: File? = null
