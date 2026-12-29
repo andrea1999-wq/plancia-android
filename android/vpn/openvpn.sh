@@ -30,3 +30,6 @@ fai() (
 )
 for x in linux android; do fai $x > "$W/$x.log" 2>&1 || { tail -30 "$W/$x.log"; exit 1; }; rm -rf "$W/$x"/*/ ; done
 cp android/openvpn "$Q/../strumenti/libopenvpn.so"; ls -l "$Q/../strumenti/libopenvpn.so" linux/openvpn
+# I sorgenti da pubblicare accanto all'app: tutto ciò che sta dentro libopenvpn.so, OpenSSL compreso. Lo chiede l'eccezione alla GPL che permette di usarla con OpenVPN.
+S=$Q/../strumenti/sorgenti-openvpn.tar.gz
+tar czf "$S" --owner=0 --group=0 --numeric-owner -C "$W/giu" openvpn-2.7.10.tar.gz openssl-3.5.10.tar.gz lzo-2.10.tar.gz lz4-1.10.0.tar.gz -C "$Q" openvpn.sh ndk.py; ls -l "$S"
