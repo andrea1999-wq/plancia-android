@@ -1,6 +1,7 @@
 #!/bin/bash
 # Prove dell'app sul PC (Robolectric) con il motore vero, senza telefono. Uso: android/tests/test.sh [Classe…]
 # PLANCIA_TIGERVNC=cartella con Xtigervnc: prova il desktop anche contro un server VNC vero. PLANCIA_FOTO=cartella: ci lascia le foto delle schermate.
+# PLANCIA_RDP=indirizzo:porta di un server RDP di prova: collegamento, e pausa quando l'app è dietro (sul server deve muoversi qualcosa).
 # Prima: node scripts/strumenti.mjs android prove, npm ci, e cargo build --release in engine/android.
 set -euo pipefail
 cd "$(dirname "$0")/../.."

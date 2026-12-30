@@ -25,6 +25,7 @@ object Motore {
     @JvmStatic external fun desktopArrivo(h: Long, dati: ByteArray): ByteArray
     @JvmStatic external fun desktopEventi(h: Long, eventi: IntArray): ByteArray
     @JvmStatic external fun desktopMisura(h: Long, larga: Int, alta: Int): ByteArray
+    @JvmStatic external fun desktopMostra(h: Long, si: Int): ByteArray
     @JvmStatic external fun desktopSaluta(h: Long): ByteArray
     @JvmStatic external fun desktopCambiato(h: Long): IntArray
 

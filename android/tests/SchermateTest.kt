@@ -22,7 +22,9 @@ import org.robolectric.annotation.*
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 class SchermateTest {
     private val porte = System.getenv("PLANCIA_SERVER")?.let { JSONObject(File(it).readText()) } ?: JSONObject()
-    private val c get() = RuntimeEnvironment.getApplication(); private val filo get() = Shadows.shadowOf(Looper.getMainLooper()); private lateinit var a: MainActivity
+    /** PLANCIA_RDP=indirizzo:porta di un server RDP di prova. Va detto apposta: sulla 3389 di questo PC potrebbe esserci la sessione di qualcuno. */
+    private val rdp = System.getenv("PLANCIA_RDP")?.let { it.substringBeforeLast(':') to it.substringAfterLast(':').toInt() }
+    private val c get() = RuntimeEnvironment.getApplication(); private val filo get() = Shadows.shadowOf(Looper.getMainLooper()); private lateinit var a: MainActivity; private lateinit var regista: org.robolectric.android.controller.ActivityController<MainActivity>
 
     // ---------- mani e occhi ----------
     private fun viste(v: View): Sequence<View> = sequenceOf(v) + if (v is ViewGroup) (0 until v.childCount).asSequence().flatMap { viste(v.getChildAt(it)) } else emptySequence()
@@ -44,7 +46,7 @@ class SchermateTest {
     private fun s(id: String, nome: String, tipo: String, host: String, porta: Int, vararg altro: Pair<String, Any>) = JSONObject().put("id", id).put("type", "session").put("updatedAt", 1).put("name", nome).put("kind", tipo).put("host", host).put("port", porta).put("folder", "Casa").put("user", "").put("auth", "password").apply { altro.forEach { (k, v) -> put(k, v) } }
     private fun archivio(): String {
         val u = System.getProperty("user.name"); val ssh = porte.optInt("ssh", 22); val veri = porte.optJSONObject("veri"); val l = mutableListOf(
-            s("a", "pve", "ssh", "127.0.0.1", ssh, "user" to u, "auth" to "key", "keyId" to "k"), s("b", "vps", "ssh", "vps.example", 22, "user" to "mario", "jumpId" to "a", "password" to "x"), s("c", "Server Windows", "rdp", "127.0.0.1", 3389, "folder" to "Clienti/Rossi", "user" to "nessuno", "password" to "segreta2", "domain" to "ROSSI"),
+            s("a", "pve", "ssh", "127.0.0.1", ssh, "user" to u, "auth" to "key", "keyId" to "k"), s("b", "vps", "ssh", "vps.example", 22, "user" to "mario", "jumpId" to "a", "password" to "x"), s("c", "Server Windows", "rdp", rdp?.first ?: "127.0.0.1", rdp?.second ?: 3389, "folder" to "Clienti/Rossi", "user" to "nessuno", "password" to "segreta2", "domain" to "ROSSI"),
             s("t", "interruttore", "telnet", "10.7.0.9", 23, "folder" to "Reti", "vpnId" to "w"), s("f", "nas", "sftp", "127.0.0.1", ssh, "folder" to "Reti", "user" to u, "auth" to "key", "keyId" to "k"), s("v", "banco", "vnc", "127.0.0.1", veri?.optInt("nessuno", 5900) ?: 5900, "folder" to "Reti"), s("z", "console", "seriale", "COM3", 1, "folder" to "Reti"), s("g", "pagina", "browser", "pve.example", 443, "folder" to "Reti", "url" to "https://pve.example:8006/"),
             JSONObject().put("id", "k").put("type", "key").put("updatedAt", 1).put("name", "Chiave").put("privateKey", porte.optString("chiave", "PRIVATE KEY")), JSONObject().put("id", "w").put("type", "vpn").put("updatedAt", 1).put("name", "Ufficio").put("kind", "wireguard").put("config", "[Interface]"),
             JSONObject().put("id", "r").put("type", "gruppo").put("updatedAt", 1).put("path", "Clienti").put("color", "arancio"), JSONObject().put("id", "n1").put("type", "snippet").put("updatedAt", 1).put("name", "Stato servizio").put("command", "systemctl status {{servizio}}"), JSONObject().put("id", "n2").put("type", "snippet").put("updatedAt", 1).put("name", "Svuota").put("command", "rm -rf /srv/{{cartella}}"))
@@ -52,7 +54,7 @@ class SchermateTest {
     }
     private fun apri(sblocca: Boolean = true, nuovo: Boolean = false) {
         if (!nuovo) { val t = archivio(); File(c.filesDir, "archivio.plancia").apply { parentFile!!.mkdirs(); writeText(t) }; val f = File(c.cacheDir, "drive.plancia").apply { parentFile!!.mkdirs(); writeText(t) }; Preferenze(c).apply { uri = android.net.Uri.fromFile(f).toString(); nomeFile = "archivio.plancia" } }
-        Shadows.shadowOf(c).grantPermissions(android.Manifest.permission.HIDE_OVERLAY_WINDOWS); a = Robolectric.buildActivity(MainActivity::class.java).setup().get(); aspetta("sblocco") { campi().isNotEmpty() }; misura(); if (sblocca) { campi()[0].setText(PASSWORD); tocca("Sblocca"); aspetta("elenco") { c("Server Windows") } }
+        Shadows.shadowOf(c).grantPermissions(android.Manifest.permission.HIDE_OVERLAY_WINDOWS); regista = Robolectric.buildActivity(MainActivity::class.java).setup(); a = regista.get(); aspetta("sblocco") { campi().isNotEmpty() }; misura(); if (sblocca) { campi()[0].setText(PASSWORD); tocca("Sblocca"); aspetta("elenco") { c("Server Windows") } }
     }
     @After fun chiudi() { if (::a.isInitialized) { a.aperte.toList().forEach { a.togli(it) }; a.finish(); filo.idle() } }
 
@@ -109,7 +111,16 @@ class SchermateTest {
         tocca("Ctrl"); assertTrue(trova("Ctrl").first().isSelected); tocca("Esc"); assertFalse(trova("Ctrl").first().isSelected)
     }
     @Test fun desktopWindows() {
-        assumeTrue(try { Socket("127.0.0.1", 3389).close(); true } catch (e: Exception) { false }); apri(); entra("Server Windows", senzaNla = true); val d = a.aperte[0] as Desk; aspetta("immagine") { d.immagine.larga > 0 && (1 until 400).any { d.immagine.colore(it % 20 * d.immagine.larga / 20, it / 20 * d.immagine.alta / 20) and 0xffffff != 0 } }; misura(); foto("8c-rdp"); aspetta("scelta ricordata") { a.archivio.tutte("sicurezza").singleOrNull()?.s("level") == "tls" }
+        assumeTrue(rdp != null); apri(); entra("Server Windows", senzaNla = true); val d = a.aperte[0] as Desk; aspetta("immagine") { d.immagine.larga > 0 && (1 until 400).any { d.immagine.colore(it % 20 * d.immagine.larga / 20, it / 20 * d.immagine.alta / 20) and 0xffffff != 0 } }; misura(); foto("8c-rdp"); aspetta("scelta ricordata") { a.archivio.tutte("sicurezza").singleOrNull()?.s("level") == "tls" }
+    }
+    /** Con l'app dietro, o un'altra schermata davanti, il desktop resta collegato ma non chiede più immagini. */
+    @Test fun desktopDietro() {
+        apri(); tocca("banco"); val v = a.aperte[0] as Desk; assertTrue(v.davanti); regista.pause(); assertTrue("in pausa si può vedere ancora", v.davanti); regista.stop(); assertFalse(v.davanti); regista.restart().start().resume(); assertTrue(v.davanti); a.indietro(); filo.idle(); assertFalse(v.davanti); a.togli(v)
+        assumeTrue(rdp != null); entra("Server Windows", senzaNla = true); val d = a.aperte[0] as Desk
+        fun foto() = (0 until 2400).map { d.immagine.colore(it % 60 * d.immagine.larga / 60, it / 60 * d.immagine.alta / 40) }
+        /** Vuole un server con qualcosa che si muove. */
+        fun simuove(): Boolean { passa(700); Thread.sleep(700); val x = foto(); for (i in 1..15) { passa(100); Thread.sleep(100); if (foto() != x) return true }; return false }
+        aspetta("immagine") { d.immagine.larga > 0 }; assumeTrue("serve un desktop che si muove", simuove()); regista.pause().stop(); assertFalse("dietro non arrivano immagini", simuove()); assertEquals(Collegamento.APERTA, d.stato); regista.restart().start().resume(); assertTrue("davanti riprendono", simuove())
     }
     companion object { private const val PASSWORD = "password-di-prova" }
 }

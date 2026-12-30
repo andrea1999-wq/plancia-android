@@ -29,6 +29,8 @@ abstract class Mano {
     protected abstract fun premi(k: Tasto, giu: Boolean)
     protected abstract fun carattere(c: Int)
     open fun misura(larga: Int, alta: Int) {}
+    /** Lo schermo si vede o no: quando non si vede il server smette di mandare immagini. */
+    open fun mostra(si: Boolean) {}
     fun clic(x: Int, y: Int, n: Int = 0) { muovi(x, y); bottone(n, true); dopo.postDelayed({ bottone(n, false) }, 30) }
     fun tieni(k: Tasto, si: Boolean) { if (if (si) tenuti.add(k) else tenuti.remove(k)) premi(k, si) }
     fun batti(k: Tasto) { premi(k, true); premi(k, false) }
@@ -73,6 +75,8 @@ class Desk(private val m: MainActivity, val s: JSONObject, private val utente: S
     var perche = ""; private set
     var via = ""; private set
     var mano: Mano? = null; private set
+    /** Questo desktop è la schermata che si sta guardando. */
+    var davanti = true; set(v) { if (v != field) { field = v; mano?.mostra(v) } }
     @Volatile private var canale: Feed? = null
     /** Cambia a ogni collegamento: quello vecchio non deve toccare quello nuovo. */
     @Volatile private var giro = 0
@@ -91,7 +95,7 @@ class Desk(private val m: MainActivity, val s: JSONObject, private val utente: S
         m.lavora({
             val g = Strada.per(m.archivio, s); val voce = Voce(m.rete, s, g) { v -> m.runOnUiThread { if (mio()) { via = v; m.aggiorna() } } }
             fun usa(f: Feed) { mio2 = f; canale = f; if (!mio()) { f.close(); throw Way.Trouble(T.r("Annullato")) }; m.rete.viva(f) }
-            fun aperta(x: Mano) { m.runOnUiThread { if (mio()) { mano = x; stato = Collegamento.APERTA; m.aggiorna() } }; m.notifiche() }
+            fun aperta(x: Mano) { m.runOnUiThread { if (mio()) { mano = x; if (!davanti) x.mostra(false); stato = Collegamento.APERTA; m.aggiorna() } }; m.notifiche() }
             try { if (s.tipo == "vnc") vnc(g, voce, ::usa, ::aperta) else rdp(g, voce, larga, alta, ::usa, ::aperta) } finally { mio2?.close() }
         }, { fine(it.message ?: it.javaClass.simpleName) }) { fine(T.r("Sessione terminata")) }
     }
@@ -143,6 +147,7 @@ class Desk(private val m: MainActivity, val s: JSONObject, private val utente: S
             if (k != null) eventi(4, k, 0, 5, k, 0) else eventi(6, if (!combo && Tasto.MAIUSC in tenuti) Character.toUpperCase(c) else c, 0)
         }
         override fun misura(larga: Int, alta: Int) = fai { Motore.desktopMisura(it, larga, alta) }
+        override fun mostra(si: Boolean) = fai { Motore.desktopMostra(it, if (si) 1 else 0) }
         fun saluta() = fai { Motore.desktopSaluta(it) }
     }
 
@@ -185,7 +190,9 @@ class Tela(private val m: MainActivity, private val t: Desk, private val scrive:
         vx = entro(vx, w, width); vy = entro(vy, h, height); ingrandita(zoom > 1.02f); invalidate()
     }
     fun intera() { zoom = 1f; vx = 0f; vy = 0f; posa() }
-    private val ruotata = Runnable { pienaA = height; val (w, h) = misure(); t.mano?.misura(w, h); posa() }
+    private val ruotata = Runnable { pienaA = height; val (w, h) = misure(); t.mano?.misura(w, h); posa(); removeCallbacks(ancora); postDelayed(ancora, 3000) }
+    /** Se il telefono si gira due volte di fila la seconda misura aspetta la prima: qui si controlla che sia arrivata. */
+    private val ancora = Runnable { val (w, h) = misure(); if (t.immagine.larga != w || t.immagine.alta != h) t.mano?.misura(w, h) }
     override fun onSizeChanged(w: Int, h: Int, pw: Int, ph: Int) {
         if (w == 0 || h == 0) return
         // Cambia la larghezza = telefono ruotato. Cambia solo l'altezza = tastiera.
@@ -193,7 +200,7 @@ class Tela(private val m: MainActivity, private val t: Desk, private val scrive:
         else { if (h < ph && ultimoY > 0) vy = h / 2f - ultimoY * scala() * zoom; pienaA = max(pienaA, h) }
         if (!t.partita) post { if (!t.partita) misure().let { (a, b) -> t.parti(a, b) } }; posa()
     }
-    override fun onDetachedFromWindow() { super.onDetachedFromWindow(); removeCallbacks(ruotata); removeCallbacks(lungo) }
+    override fun onDetachedFromWindow() { super.onDetachedFromWindow(); removeCallbacks(ruotata); removeCallbacks(ancora); removeCallbacks(lungo) }
     override fun onDraw(c: Canvas) { val k = scala() * zoom; c.translate(vx, vy); c.scale(k, k); t.immagine.disegna(c, penna) }
 
     // ---------- dita ----------
@@ -289,8 +296,8 @@ class DeskPagina(m: MainActivity, override val di: Desk) : Pagina(m), DiAperta {
     private fun menu() = v.tendina(vista) { voce ->
         voce(T.r("Ctrl+Alt+Canc"), Colori.TESTO, true) { di.mano?.ctrlAltCanc() }; voce(T.r("Alt+F4 (chiudi finestra)"), Colori.TESTO, true) { di.mano?.run { tieni(Tasto.ALT, true); batti(Tasto.F4); tieni(Tasto.ALT, false) } }; voce(T.r("Chiudi sessione"), Colori.MALE, true) { m.togli(di) }
     }
-    override fun entra() { tela.requestFocus(); tela.posa() }
-    override fun esce() { m.tastiera(false) }
+    override fun entra() { di.davanti = true; tela.requestFocus(); tela.posa() }
+    override fun esce() { di.davanti = false; m.tastiera(false) }
     override fun aggiorna() {
         nome.text = di.nome; val c = Colori.gruppo(m.archivio, di.s.s("folder")); colore.visibility = if (c == null) View.GONE else View.VISIBLE; c?.let { colore.background = v.tondo(it, 99) }
         sotto.text = when (di.stato) { Collegamento.APERTA -> (if (di.via.isEmpty()) "" else "VPN ${di.via} · ") + di.s.host; Collegamento.APRE -> T.r("Collegamento…"); else -> T.r("Disconnesso") }

@@ -138,6 +138,9 @@ class MainActivity : Activity() {
 
     override fun onResume() { super.onResume(); filo.removeCallbacks(scade); val da = via; via = 0; if (da != 0L && SystemClock.elapsedRealtime() - da > pref.blocco * 60_000L) archivio.blocca() else if (da != 0L) { archivio.guarda(); if (archivio.stato == Archivio.Stato.APERTO) sincronizza(false) }; if (archivio.stato == Archivio.Stato.APERTO) (cima as? StatoPagina)?.davanti(true); aggiorna() }
     override fun onPause() { super.onPause(); (cima as? StatoPagina)?.davanti(false); via = SystemClock.elapsedRealtime(); filo.postDelayed(scade, pref.blocco * 60_000L) }
+    // Con lo schermo diviso l'app può essere in pausa e vedersi ancora: qui conta solo se si vede.
+    override fun onStart() { super.onStart(); (cima as? DeskPagina)?.di?.davanti = true }
+    override fun onStop() { (cima as? DeskPagina)?.di?.davanti = false; super.onStop() }
     override fun onDestroy() { filo.removeCallbacksAndMessages(null); for (x in aperte) x.chiudi(); domande.toList().forEach { it.esito(null) }; Vpn.stopAll(); KeepAlive.set(applicationContext, 0); fondo.shutdown(); super.onDestroy() }
 }
 /** La schermata di una cosa aperta. */
