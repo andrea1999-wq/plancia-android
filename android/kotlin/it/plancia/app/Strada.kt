@@ -33,8 +33,8 @@ object Identita {
 /** Tutto quello che serve per arrivare a un server: ponti SSH dal primo da raggiungere, identità note e VPN. Per SSH l'ultimo dei ponti è il server stesso. */
 class Strada(val note: Map<String, String>, val vpn: Vpn.Profile?, val ponti: List<Ssh.Hop>) {
     companion object {
-        /** Come la parte Java chiama un server quando chiede della sua identità. */
-        fun etichetta(h: JSONObject) = (if (h.ssh) "" else h.tipo + ":") + "${h.host}:${h.porta}"
+        /** Come la parte Java chiama un server quando chiede della sua identità. Per SSH c'è anche la sessione: ponte e server dietro possono avere lo stesso indirizzo, e l'identità di uno non deve valere per l'altro. */
+        fun etichetta(h: JSONObject) = if (h.ssh) "${h.host}:${h.porta}#${h.id}" else "${h.tipo}:${h.host}:${h.porta}"
         /** Il server di questa strada (l'ultimo o un ponte) di cui parla la parte Java. */
         fun chi(a: Archivio, s: JSONObject, etichetta: String): JSONObject { var h: JSONObject? = s; var n = 0; while (h != null && n++ < 7) { if (etichetta(h) == etichetta) return h; h = a.voce(h.o("jumpId")) }; return s }
 
@@ -58,7 +58,7 @@ class Strada(val note: Map<String, String>, val vpn: Vpn.Profile?, val ponti: Li
             val con = h.s("auth"); if (con == "agent") throw Exception(T.r("\"{0}\" usa l'agente SSH del PC: sul telefono serve una password o una chiave", h.nome))
             val k = if (con != "key") null else a.voce(h.o("keyId")) ?: throw Exception(T.r("Manca la chiave di \"{0}\"", h.nome))
             val chiave = k?.s("privateKey"); if (chiave != null && !chiave.startsWith("PuTTY-User-Key") && !chiave.contains("PRIVATE KEY")) throw Exception(T.r("Formato della chiave non riconosciuto"))
-            return Ssh.Hop().apply { host = h.host; port = h.porta; user = h.s("user"); name = h.nome; legacy = h.optBoolean("legacy"); password = h.o("password"); key = chiave; passphrase = k?.o("passphrase") }
+            return Ssh.Hop().apply { label = etichetta(h); place = if (h.s("folder").isEmpty()) h.nome else "${h.s("folder").replace("/", " / ")} / ${h.nome}"; host = h.host; port = h.porta; user = h.s("user"); name = h.nome; legacy = h.optBoolean("legacy"); password = h.o("password"); key = chiave; passphrase = k?.o("passphrase") }
         }
 
         /** Il comando che riapre la sessione tmux di questa scheda: lo stesso di src-tauri/src/term.rs. */

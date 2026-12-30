@@ -61,9 +61,12 @@ class ArchivioTest {
         val (a, _, _) = archivio(listOf(s("p"), s("a", "jumpId" to "p"), s("x", "jumpId" to "y"), s("y", "jumpId" to "x"), s("k", "auth" to "key"), s("ag", "auth" to "agent"),
             v("r", "session", "kind" to "rdp", "name" to "r", "host" to "10.0.0.5", "port" to 3389, "jumpId" to "p", "folder" to "uno"), v("r2", "session", "kind" to "rdp", "name" to "r2", "host" to "10.0.0.5", "port" to 3389, "folder" to "due"),
             v("hk:p.example.com:22#p", "hostkey", "fingerprint" to "SHA256:p"), v("rdp:10.0.0.5:3389", "hostkey", "fingerprint" to "vecchia"), v("rdp:10.0.0.5:3389#r2", "hostkey", "fingerprint" to "due")))
-        val x = Strada.per(a, a.voce("a")!!); assertEquals(listOf("p", "a"), x.ponti.map { it.name }); assertEquals(mapOf("p.example.com:22" to "SHA256:p"), x.note); assertNull(x.ponti[0].password)
+        val x = Strada.per(a, a.voce("a")!!); assertEquals(listOf("p", "a"), x.ponti.map { it.name }); assertEquals(mapOf("p.example.com:22#p" to "SHA256:p"), x.note); assertNull(x.ponti[0].password)
         val r = Strada.per(a, a.voce("r")!!); assertEquals(listOf("p"), r.ponti.map { it.name }); assertNull(r.note["rdp:10.0.0.5:3389"])
-        assertEquals("due / r2", Identita.gemello(a, a.voce("r")!!, "due")); assertEquals("p", Strada.chi(a, a.voce("r")!!, "p.example.com:22").nome)
+        assertEquals("due / r2", Identita.gemello(a, a.voce("r")!!, "due")); assertEquals("p", Strada.chi(a, a.voce("r")!!, "p.example.com:22#p").nome)
+        // Ponte e server dietro con lo stesso indirizzo: l'identità dell'uno non vale per l'altro, e si salva al posto giusto.
+        val (b, _, _) = archivio(listOf(v("j", "session", "kind" to "ssh", "name" to "ponte", "host" to "10.0.0.1", "port" to 22, "user" to "u", "folder" to "uno"), v("t", "session", "kind" to "ssh", "name" to "arrivo", "host" to "10.0.0.1", "port" to 22, "user" to "u", "jumpId" to "j", "folder" to "uno"), v("hk:10.0.0.1:22#t", "hostkey", "fingerprint" to "SHA256:t")))
+        val g = Strada.per(b, b.voce("t")!!); assertEquals("SHA256:t", g.note[g.ponti[1].label]); assertNull(g.note[g.ponti[0].label]); assertEquals("ponte", Strada.chi(b, b.voce("t")!!, g.ponti[0].label).nome); assertEquals("arrivo", Strada.chi(b, b.voce("t")!!, g.ponti[1].label).nome); assertEquals("uno / ponte", g.ponti[0].place)
         rifiuta("giro infinito") { Strada.per(a, a.voce("x")!!) }; rifiuta("Manca la chiave") { Strada.per(a, a.voce("k")!!) }; rifiuta("agente SSH") { Strada.per(a, a.voce("ag")!!) }
         assertTrue(Strada.tmux("a\r\nb", "12-ab").startsWith("sh -c 'a\nb' plancia p12ab '"))
     }

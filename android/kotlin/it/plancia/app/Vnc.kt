@@ -261,6 +261,8 @@ class Vnc(private val arriva: () -> ByteArray, private val manda: (ByteArray) ->
         private val SO = listOf(6, 2, 30, 113, 1, 16, 19, 256)
         /** Quelli che mandano la password leggibile da chi sta in mezzo. */
         val IN_CHIARO = setOf(129, 256)
+        /** Cifrano utente e password senza provare chi risponde: Apple e Windows. */
+        val SENZA_IDENTITA = setOf(30, 113)
         /** Base64 senza Android, per poterlo provare ovunque; senza gli "=" finali. */
         private fun base64(d: ByteArray) = java.util.Base64.getEncoder().withoutPadding().encodeToString(d)
     }

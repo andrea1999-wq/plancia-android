@@ -212,14 +212,19 @@ func (o *ovpn) out(dev tun.Device, mtu int) {
 
 // ---------- openvpn ----------
 
-// Direttive che non riguardano un telefono, che avviano programmi o che toccherebbero questo collegamento.
-var skip = map[string]bool{}
+var keep = map[string]bool{}
 
+// Passa solo quello che sta in questo elenco: è quello di engine/src/vpnconf.rs senza le voci che qui decide Plancia.
+// Così questo filtro vale da solo, anche se quello prima lasciasse passare qualcosa.
 func init() {
-	for _, k := range strings.Fields(`up down up-restart route-up route-pre-down ipchange tls-verify auth-user-pass-verify client-connect client-disconnect learn-address dns-updown tls-crypt-v2-verify plugin script-security setenv setenv-safe
-		management management-client management-hold management-query-passwords management-signal management-external-key management-external-cert management-up-down management-forget-disconnect daemon log log-append status writepid syslog verb mute cd chroot user group
-		dev dev-type dev-node config iproute lladdr engine providers persist-tun persist-key remap-usr1 remote-random-hostname ip-win32 dhcp-renew dhcp-release register-dns block-outside-dns windows-driver route-method cryptoapicert route-delay disable-dco auth-retry auth-nocache`) {
-		skip[k] = true
+	for _, k := range strings.Fields(`client proto proto-force remote remote-random resolv-retry nobind bind port lport rport local float persist-local-ip persist-remote-ip
+		key-direction remote-cert-tls remote-cert-ku remote-cert-eku ns-cert-type verify-x509-name peer-fingerprint tls-client tls-server tls-version-min tls-version-max tls-cipher tls-ciphersuites tls-cert-profile tls-groups tls-timeout tls-exit hand-window tran-window ecdh-curve
+		cipher data-ciphers data-ciphers-fallback ncp-ciphers ncp-disable auth allow-compression comp-lzo comp-noadapt compress keysize compat-mode pull pull-filter push-peer-info static-challenge
+		route route-ipv6 route-gateway route-ipv6-gateway route-metric route-nopull route-noexec redirect-gateway redirect-private allow-pull-fqdn ifconfig ifconfig-ipv6 ifconfig-noexec ifconfig-nowarn dhcp-option dns block-ipv6 topology
+		mssfix tun-mtu tun-mtu-extra tun-mtu-max link-mtu fragment mtu-disc mtu-test sndbuf rcvbuf socket-flags fast-io txqueuelen keepalive ping ping-restart ping-exit ping-timer-rem inactive session-timeout explicit-exit-notify reneg-sec reneg-bytes reneg-pkts connect-timeout connect-retry connect-retry-max server-poll-timeout
+		http-proxy http-proxy-option socks-proxy mute-replay-warnings replay-window ignore-unknown-option
+		auth-user-pass ca cert key extra-certs pkcs12 tls-auth tls-crypt tls-crypt-v2 crl-verify secret dh`) {
+		keep[k] = true
 	}
 }
 
@@ -234,7 +239,7 @@ func trim(conf string) (string, bool) {
 		} else if strings.HasPrefix(t, "<") && strings.HasSuffix(t, ">") && t != "<connection>" && t != "</connection>" {
 			in = t[1 : len(t)-1]
 			// Un blocco vale come la direttiva con lo stesso nome.
-			if skip[in] {
+			if !keep[in] {
 				die("configurazione", errors.New(in))
 			}
 		} else if w := strings.Fields(strings.ReplaceAll(t, `"`, "")); len(w) > 0 {
@@ -242,7 +247,7 @@ func trim(conf string) (string, bool) {
 			if (k == "dev" || k == "dev-type") && len(w) > 1 && strings.HasPrefix(w[1], "tap") {
 				tap = true
 			}
-			if skip[k] {
+			if !keep[k] && t != "<connection>" && t != "</connection>" {
 				continue
 			}
 		}

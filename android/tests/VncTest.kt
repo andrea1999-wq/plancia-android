@@ -51,7 +51,7 @@ class VncTest {
         }
         T.words = emptyMap(); assertEquals(6 to "6:", prova(byteArrayOf(2, 1, 19, 6))); assertEquals(2 to "2:", prova(byteArrayOf(1, 30, 2))); assertEquals(30 to "30:", prova(byteArrayOf(1, 2, 30), "mario")); assertEquals(1 to "1:", prova(byteArrayOf(19, 1)))
         // VeNCrypt con la sola password in chiaro: ci si ferma prima di scriverla.
-        assertEquals(256 to "19:", prova(byteArrayOf(19), "mario")); assertTrue(256 in Vnc.IN_CHIARO && 129 in Vnc.IN_CHIARO && 2 !in Vnc.IN_CHIARO)
+        assertEquals(256 to "19:", prova(byteArrayOf(19), "mario")); assertTrue(256 in Vnc.IN_CHIARO && 129 in Vnc.IN_CHIARO && 2 !in Vnc.IN_CHIARO); assertEquals(setOf(30, 113), Vnc.SENZA_IDENTITA)
     }
     /** Gli accenti si controllano sui byte: TigerVNC aggiunge al volo i tasti che non ha, e il browser dall'altra parte a volte ne perde uno. */
     @Test fun byteGiusti() {

@@ -10,7 +10,8 @@ import java.util.*;
 
 /** Connessione SSH, senza dipendenze da Android: si prova anche su un normale Java. */
 public final class Ssh implements Shell {
-  public static final class Hop { public String host, user, password, key, passphrase, name; public int port; public boolean legacy; }
+  public static final class Hop { public String host, user, password, key, passphrase, name; public int port; public boolean legacy;
+    /** Come si chiama questo server quando si parla della sua identità: un ponte e il server dietro possono avere lo stesso indirizzo. null = host:porta. */ public String label; /** Gruppo e nome, da mostrare a chi scrive la password. null = il nome. */ public String place; }
   public interface Ui {
     /** Impronta nota per questo server, o null. */
     String known(String label);
@@ -19,6 +20,8 @@ public final class Ssh implements Shell {
     /** Domande del server (password, codici). null = annullato. */
     String[] ask(String title, String text, String[] labels, boolean[] secret);
     /** Il certificato è nuovo ma valido come in un browser: si ricorda senza chiedere. */ default void renewed(String label, String now) { }
+    /** L'identità salvata era già valida come in un browser quando la si è accettata? Solo allora può rinnovarsi da sola. */ default boolean open(String label) { return false; }
+    /** Identità accettata: `open` = valida come in un browser, altrimenti confermata a mano. */ default void settled(String label, boolean open) { }
     void data(String text) throws InterruptedException;
     void closed(String why);
     /** Si passa da questa VPN. */
@@ -135,9 +138,9 @@ public final class Ssh implements Shell {
   }
 
   private Session login(final Hop h, Session via) throws Exception {
-    final String label = h.host + ":" + h.port; JSch j = new JSch();
-    if (h.user == null || h.user.isEmpty()) { String[] a = ui.ask(T.r("Utente per {0}", h.name), null, new String[] { T.r("Utente") }, new boolean[] { false }); if (a == null || a[0].isEmpty()) { cancelled = true; throw new JSchException("Annullato"); } h.user = a[0]; }
-    final String target = h.user + "@" + h.host;
+    final String label = h.label != null ? h.label : h.host + ":" + h.port, who = T.r("Sessione: {0}", h.place != null ? h.place : String.valueOf(h.name)) + "\n" + h.host + ":" + h.port; JSch j = new JSch();
+    if (h.user == null || h.user.isEmpty()) { String[] a = ui.ask(T.r("Utente per {0}", h.name), who, new String[] { T.r("Utente") }, new boolean[] { false }); if (a == null || a[0].isEmpty()) { cancelled = true; throw new JSchException("Annullato"); } h.user = a[0]; }
+    final String target = h.user + "@" + h.host + ":" + h.port;
     if (h.key != null) {
       byte[] pass = h.passphrase == null ? null : h.passphrase.getBytes(StandardCharsets.UTF_8);
       KeyPair k = KeyPair.load(j, h.key.getBytes(StandardCharsets.UTF_8), null);
@@ -149,17 +152,17 @@ public final class Ssh implements Shell {
     s.setConfig("StrictHostKeyChecking", "yes"); s.setConfig("PreferredAuthentications", h.key != null ? "publickey,keyboard-interactive,password" : "password,keyboard-interactive"); s.setConfig("MaxAuthTries", "4");
     old(s, h.legacy);
     if (h.password != null) s.setPassword(h.password);
-    s.setUserInfo(new Info(h, target)); s.setServerAliveInterval(20000); s.setServerAliveCountMax(4);
+    s.setUserInfo(new Info(h, target, who)); s.setServerAliveInterval(20000); s.setServerAliveCountMax(4);
     if (via != null) s.setProxy(new Through(via)); else s.setProxy(new Direct(null) { @Override public void connect(SocketFactory f, String host, int port, int timeout) throws Exception { d = way.dial(h.host, h.port, () -> { String k = ui.known(label); return k != null && k.equals(look(h.host, h.port, h.legacy)); }); } });
     s.connect(90000); return s;
   }
 
   private final class Info implements UserInfo, UIKeyboardInteractive {
-    final Hop h; final String target; String typed; boolean savedUsed;
-    Info(Hop h, String target) { this.h = h; this.target = target; }
+    final Hop h; final String target, who; String typed; boolean savedUsed;
+    Info(Hop h, String target, String who) { this.h = h; this.target = target; this.who = who; }
     public String getPassphrase() { return h.passphrase; }
     public String getPassword() { return typed; }
-    public boolean promptPassword(String m) { String[] a = cancelled ? null : ui.ask(T.r("Password per {0}", target), null, new String[] { T.r("Password") }, new boolean[] { true }); if (a == null) { cancelled = true; return false; } typed = a[0]; return true; }
+    public boolean promptPassword(String m) { String[] a = cancelled ? null : ui.ask(T.r("Password per {0}", target), who, new String[] { T.r("Password") }, new boolean[] { true }); if (a == null) { cancelled = true; return false; } typed = a[0]; return true; }
     public boolean promptPassphrase(String m) { return false; }
     public boolean promptYesNo(String m) { return false; }
     public void showMessage(String m) { }
@@ -168,7 +171,7 @@ public final class Ssh implements Shell {
       if (prompt.length == 1 && h.password != null && !savedUsed && prompt[0].toLowerCase(Locale.ROOT).matches("(?s).*(pass|kennwort).*")) { savedUsed = true; return new String[] { h.password }; }
       boolean[] secret = new boolean[echo.length]; String[] labels = new String[prompt.length];
       for (int i = 0; i < echo.length; i++) { secret[i] = !echo[i]; labels[i] = prompt[i].replaceAll(":\\s*$", ""); }
-      String[] a = cancelled ? null : ui.ask(T.r("Il server {0} chiede:", target), asked(name, text), labels, secret); if (a == null) cancelled = true; return a;
+      String[] a = cancelled ? null : ui.ask(T.r("Il server {0} chiede:", target), who + "\n\n" + asked(name, text), labels, secret); if (a == null) cancelled = true; return a;
     }
   }
   /** Le domande le scrive il server: titolo e avviso sono sempre di Plancia, così non può spacciarsi per lei e chiedere la password principale. */

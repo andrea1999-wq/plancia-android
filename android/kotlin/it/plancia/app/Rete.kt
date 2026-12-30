@@ -27,11 +27,14 @@ class Rete(val m: MainActivity) {
     }
     private fun scrivi(o: JSONObject) = m.runOnUiThread { if (m.archivio.stato == Archivio.Stato.APERTO) m.archivio.metti(o.put("updatedAt", 0)) { e -> if (e != null) m.avvisa(e) } }
     fun ricorda(s: JSONObject, ora: String) = scrivi(JSONObject().put("id", Identita.suo(s)).put("type", "hostkey").put("fingerprint", ora))
-    private fun protetto(s: JSONObject, come: String) { if (Identita.protezione(m.archivio, s) != come) scrivi(JSONObject().put("id", "sicurezza:" + Identita.suo(s)).put("type", "sicurezza").put("level", come)) }
+    fun protetto(s: JSONObject, come: String) { if (Identita.protezione(m.archivio, s) != come) scrivi(JSONObject().put("id", "sicurezza:" + Identita.suo(s)).put("type", "sicurezza").put("level", come)) }
     private fun insiste(titolo: String, testo: String) { aspetta { Domanda(titolo, testo, ok = T.r("Continua lo stesso"), pericolo = true, esito = it) } ?: throw Way.Trouble(T.r("Annullato")) }
     /** Prima di mandare qualunque cosa a un server VNC: `tipo` è l'accesso che si sta per usare. */
     fun vnc(s: JSONObject, nota: String?, tipo: Int) {
         if (tipo != 6 && nota != null) throw Way.Trouble(T.r("{0} prima cifrava la connessione e si faceva riconoscere, adesso no: qualcuno potrebbe essersi messo in mezzo. La password non è stata inviata. Se il cambio è voluto, crea di nuovo la sessione.", s.nome))
+        if (tipo in Vnc.SENZA_IDENTITA && Identita.protezione(m.archivio, s) !in setOf("chiaro", "anonimo")) {
+            insiste(T.r("Mandare la password a {0} senza sapere chi risponde?", s.nome), T.r("Questo server VNC cifra utente e password, ma non dimostra chi è: chi si mette in mezzo può riceverli. Continua solo dentro una VPN, attraverso un server ponte o in una rete di cui ti fidi.")); return protetto(s, "anonimo")
+        }
         if (tipo !in Vnc.IN_CHIARO || Identita.protezione(m.archivio, s) == "chiaro") return
         insiste(T.r("Mandare la password a {0} senza cifratura?", s.nome), T.r("Questo server VNC può ricevere utente e password solo in chiaro: chi sta sulla stessa rete può leggerli, e non si può sapere se risponde davvero lui. Continua solo dentro una VPN, attraverso un server ponte o in una rete di cui ti fidi.")); protetto(s, "chiaro")
     }
@@ -67,6 +70,8 @@ open class Voce(private val r: Rete, private val s: JSONObject, private val stra
     override fun known(label: String) = strada.note[label]
     override fun trust(label: String, known: String?, now: String) = r.fidati(Strada.chi(r.m.archivio, s, label), known, now)
     override fun renewed(label: String, now: String) = r.ricorda(Strada.chi(r.m.archivio, s, label), now)
+    override fun open(label: String) = Identita.protezione(r.m.archivio, Strada.chi(r.m.archivio, s, label)) == "pubblico"
+    override fun settled(label: String, open: Boolean) = r.protetto(Strada.chi(r.m.archivio, s, label), if (open) "pubblico" else "a mano")
     override fun ask(title: String, text: String?, labels: Array<String>, secret: BooleanArray) =
         r.aspetta { Domanda(title, text ?: "", labels.mapIndexed { i, l -> Domanda.Campo(l, secret[i]) }, if (labels.isEmpty()) T.r("Continua") else T.r("Accedi"), esito = it) }?.toTypedArray()
     override fun data(text: String) {}

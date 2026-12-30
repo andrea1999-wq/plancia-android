@@ -23,9 +23,9 @@ public final class Ftp extends Files {
         if (now == null && way.ui.known("ftp:" + label) != null) throw new Way.Trouble(T.r("{0} prima cifrava la connessione e adesso dice di non saperlo fare: qualcuno potrebbe essersi messo in mezzo. La password non è stata inviata. Se il cambio è voluto, scegli \"Cifratura: Nessuna\" nella sessione.", label));
         if (now == null) { if (way.ui.ask(T.r("Collegarsi a {0} senza cifratura?", name), T.r("Questo server FTP non sa cifrare: password e file viaggiano in chiaro e chi sta sulla stessa rete può leggerli. Se puoi, usa SFTP."), new String[0], new boolean[0]) == null) throw cancelled(); tls = null; }
         else { String k = way.ui.known("ftp:" + label); boolean same = now.equals(k);
-          // Certificato rinnovato (Let's Encrypt lo fa ogni due mesi): se è valido e intestato a questo nome vale come in un browser. L'avviso resta per i casi sospetti.
-          if (!same && k != null && last != null && last.valid(host)) { way.ui.renewed("ftp:" + label, now); same = true; } last = null;
-          if (!same && !way.ui.trust("ftp:" + label, k, now)) throw new Way.Trouble(T.r("Certificato di {0} non accettato", label)); print = now; }
+          // Certificato rinnovato (Let's Encrypt lo fa ogni due mesi): passa da solo se anche quello di prima era valido come in un browser. Un'identità confermata a mano non diventa mai pubblica da sola.
+          boolean open = last != null && last.valid(host); last = null; if (!same && k != null && open && way.ui.open("ftp:" + label)) { way.ui.renewed("ftp:" + label, now); same = true; }
+          if (!same && !way.ui.trust("ftp:" + label, k, now)) throw new Way.Trouble(T.r("Certificato di {0} non accettato", label)); way.ui.settled("ftp:" + label, open); print = now; }
         hang();
       }
       dial();
