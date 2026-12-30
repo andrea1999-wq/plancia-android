@@ -190,7 +190,7 @@ class Tela(private val m: MainActivity, private val t: Desk, private val scrive:
         vx = entro(vx, w, width); vy = entro(vy, h, height); ingrandita(zoom > 1.02f); invalidate()
     }
     fun intera() { zoom = 1f; vx = 0f; vy = 0f; posa() }
-    private val ruotata = Runnable { pienaA = height; val (w, h) = misure(); t.mano?.misura(w, h); posa(); removeCallbacks(ancora); postDelayed(ancora, 3000) }
+    private val ruotata = Runnable { pienaA = height; val (w, h) = misure(); t.mano?.misura(w, h); posa(); removeCallbacks(ancora); postDelayed(ancora, 4200) }
     /** Se il telefono si gira due volte di fila la seconda misura aspetta la prima: qui si controlla che sia arrivata. */
     private val ancora = Runnable { val (w, h) = misure(); if (t.immagine.larga != w || t.immagine.alta != h) t.mano?.misura(w, h) }
     override fun onSizeChanged(w: Int, h: Int, pw: Int, ph: Int) {
