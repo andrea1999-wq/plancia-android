@@ -382,25 +382,43 @@ class StepCaTest : TestConnections("stepCa") {
         works("s", asks, asks) { listOf(if (t++ == 0) password else "altra-pw-test") }
     }
 
-    /** The CA only answers inside the VPN: here there is no engine for it, so the error is the VPN's. */
+    private fun vpn(config: String) =
+        JSONObject(mapOf("id" to "w", "type" to "vpn", "name" to "Ufficio", "kind" to "wireguard", "config" to config))
+
+    /** Without the engine of the VPN: starting it is an error, and doesn't happen if the CA can be reached. */
     @Test
-    fun throughTheVpn() {
+    fun withoutTheVpn() {
         val b64 = Motore.encoded(ByteArray(32) { 7 })
         val conf =
             "[Interface]\nPrivateKey = $b64\nAddress = 10.9.0.2/32\n[Peer]\nPublicKey = $b64\nAllowedIPs = 10.9.0.0/24\nEndpoint = 127.0.0.1:9\n"
-        put(
-            JSONObject(
-                mapOf("id" to "w", "type" to "vpn", "name" to "Ufficio", "kind" to "wireguard", "config" to conf)
-            ),
-            key("fisso"),
-            s("s", "ponte", "vpnId" to "w"),
-        )
+        put(vpn(conf), key("fisso"), s("s", "ponte", "vpnId" to "w"))
         remember("s", hostPrint())
-        // Reachable without it: it isn't started.
         works("s", asksFor)
         put(key("fisso", url = "https://127.0.0.1:1"))
         val r = connect("s", ::usual)
         assertTrue("$r", r.asked.isEmpty() && r.out != "x42" && "La CA 127.0.0.1:1 non risponde" !in r.out)
+    }
+
+    /** With WIREPROXY: server and CA only answer inside the VPN. */
+    @Test
+    fun throughTheVpn() {
+        val there = c!!.optJSONObject("vpn")
+        assumeTrue("serve WIREPROXY", there != null)
+        put(vpn(there!!.s("config")), key("fisso", url = there.s("ca")))
+        put(s("s", "ponte", "vpnId" to "w", "host" to "10.77.0.1"))
+        remember("s", hostPrint())
+        val before = Vpn.program
+        Vpn.program = there.s("program")
+        try {
+            val r = works("s", asksFor)
+            assertTrue("$r", "CA: 10.77.0.1:" in r.asked[0].text)
+            quiet("s")
+            // Another fingerprint is wrong in there too.
+            put(key("fisso", url = there.s("ca"), print = "0".repeat(64)))
+            fails("s", "Quella che risponde su 10.77.0.1:", ::usual)
+        } finally {
+            Vpn.program = before
+        }
     }
 
     // ---------- in the browser ----------

@@ -21,7 +21,7 @@ class StepCaPage(
     private var busy = false
     private val form = v.column(spacing = 14)
     private val scroller = v.form(form)
-    private val error = v.label("", 16, Colors.BAD)
+    private val error = v.label("", 16, Colors.BAD).apply { visibility = View.GONE }
     private val choices = v.column(spacing = 14)
     private val action = v.button("", Widgets.Kind.FILLED) { if (list == null) ask() else save() }
     override val view: View =
@@ -112,6 +112,7 @@ class StepCaPage(
 
     private fun says(s: String) {
         error.text = s
+        error.visibility = if (s.isEmpty()) View.GONE else View.VISIBLE
         if (s.isNotEmpty()) scroller.smoothScrollTo(0, 0)
     }
 

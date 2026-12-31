@@ -1,10 +1,12 @@
 // A real step-ca with its provisioners, dex as the page to sign in, and the sshd that trust it, for StepCaTest.
 // PLANCIA_STEPCA=folder with step-ca 0.31, step 0.31, dex 2.46 and dex's folder "web". All passwords are test values.
+// WIREPROXY=the program: also a WireGuard network where the CA and "ponte" answer.
 import { execFileSync, spawn } from 'node:child_process'
+import { generateKeyPairSync } from 'node:crypto'
 import { chmodSync, mkdirSync, openSync, readFileSync, writeFileSync } from 'node:fs'
 import http from 'node:http'
 import https from 'node:https'
-import { dirname, join } from 'node:path'
+import { dirname, join, resolve } from 'node:path'
 
 const PASSWORD = 'prov-pw-test',
   ACCOUNT = process.env.PLANCIA_UTENTE
@@ -52,7 +54,19 @@ export default async function stepCa(dir, free, children, java) {
   write('fisso.tpl', `{"type":"user","keyId":{{ toJson .KeyID }},"principals":["svc-test"],${extensions}}`)
   write('no.tpl', '{{ fail "SEGRETO-DELLA-CA" }}')
   step(
-    ...['ca', 'init', '--name', 'T', '--dns', '127.0.0.1', '--address', '127.0.0.1:' + port, '--ssh'],
+    ...[
+      'ca',
+      'init',
+      '--name',
+      'T',
+      '--dns',
+      '127.0.0.1',
+      '--dns',
+      '10.77.0.1',
+      '--address',
+      '127.0.0.1:' + port,
+      '--ssh',
+    ],
     ...['--provisioner', 'primo', '--deployment-type', 'standalone'],
     ...['--password-file', f('ca-pw'), '--provisioner-password-file', f('pw')],
   )
@@ -175,6 +189,30 @@ staticClients:
     'PasswordAuthentication yes',
     'AuthenticationMethods publickey,password',
   )
+  let vpn
+  if (process.env.WIREPROXY) {
+    const key = () => {
+        const k = generateKeyPairSync('x25519')
+        return [
+          k.privateKey.export({ format: 'der', type: 'pkcs8' }),
+          k.publicKey.export({ format: 'der', type: 'spki' }),
+        ]
+      },
+      b64 = b => b.subarray(-32).toString('base64'),
+      me = key(),
+      there = key(),
+      n = await free()
+    write(
+      'wg.conf',
+      `[Interface]\nPrivateKey = ${b64(there[0])}\nAddress = 10.77.0.1/32\nListenPort = ${n}\n\n[Peer]\nPublicKey = ${b64(me[1])}\nAllowedIPs = 10.77.0.2/32\n\n${[port, ports.ponte].map(p => `[TCPServerTunnel]\nListenPort = ${p}\nTarget = 127.0.0.1:${p}\n`).join('\n')}`,
+    )
+    start(process.env.WIREPROXY, ['-s', '-c', f('wg.conf')], 'wg.log')
+    vpn = {
+      program: resolve('android/strumenti/vpn-linux'),
+      ca: 'https://10.77.0.1:' + port,
+      config: `[Interface]\nPrivateKey = ${b64(me[0])}\nAddress = 10.77.0.2/24\n[Peer]\nPublicKey = ${b64(there[1])}\nAllowedIPs = 10.77.0.0/24\nEndpoint = 127.0.0.1:${n}\n`,
+    }
+  }
   execFileSync(join(dirname(java), 'keytool'), [
     ...['-importcert', '-noprompt', '-alias', 'ca', '-file', root, '-keystore', f('fidati'), '-storepass', 'prova-1'],
   ])
@@ -184,6 +222,7 @@ staticClients:
     dir: d,
     ports,
     servers,
+    vpn,
     url,
     fingerprint: step('certificate', 'fingerprint', root).trim(),
     password: PASSWORD,
