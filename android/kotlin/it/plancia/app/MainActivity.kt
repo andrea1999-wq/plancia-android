@@ -176,9 +176,7 @@ class MainActivity : Activity() {
             if (lockPage == null) {
                 keyboard(false)
                 sheet?.invoke()
-                lockPage = UnlockPage(this)
-                below.removeAllViews()
-                below.addView(lockPage!!.view)
+                showUnlock()
             }
             // What was being edited disappears with the lock; the open connections don't.
             stack.removeAll { it is EditPage || it is SettingsPage }
@@ -196,6 +194,12 @@ class MainActivity : Activity() {
         }
         top!!.refresh()
         showQuestion()
+    }
+
+    private fun showUnlock() {
+        lockPage = UnlockPage(this)
+        below.removeAllViews()
+        below.addView(lockPage!!.view)
     }
 
     private fun show() {
@@ -241,9 +245,17 @@ class MainActivity : Activity() {
         if (stack.size > 1) close(p) else moveTaskToBack(true)
     }
 
+    /** The languages that can be chosen: the value kept in the preferences and the name to show. */
+    val languages
+        get() = listOf("auto" to T.r("Come il telefono"), "it" to "Italiano", "en" to "English", "de" to "Deutsch")
+
     /** The texts of the screens already made are in the earlier language: they are made again. */
-    fun language() {
+    fun changeLanguage(code: String) {
+        prefs.language = code
+        applyLanguage()
         stack.indices.filter { stack[it] is ServerList }.forEach { stack[it] = ServerList(this) }
+        if (lockPage != null) showUnlock()
+        refresh()
     }
 
     @Deprecated("Deprecated in Java") override fun onBackPressed() = goBack()

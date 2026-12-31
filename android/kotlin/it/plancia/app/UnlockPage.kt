@@ -28,6 +28,24 @@ class UnlockPage(m: MainActivity) : Page(m) {
     private val enterButton = v.button("", Widgets.Kind.FILLED) { go() }
     private val fingerprintButton = v.button(T.r("Usa l'impronta"), icon = "finger") { useFingerprint() }
     private val note = v.label("", 16, Colors.MUTED).apply { gravity = Gravity.CENTER }
+    /** The language can be chosen before opening the vault too: the rest of the settings stays closed. */
+    private val languageButton = run {
+        val languages = m.languages
+        val now = languages.indexOfFirst { it.first == m.prefs.language }.coerceAtLeast(0)
+        v.label(languages[now].second, 14, Colors.MUTED).apply {
+            minHeight = v.dp(48)
+            gravity = Gravity.CENTER
+            setPadding(v.dp(14), 0, v.dp(14), 0)
+            background = v.ripple(null, 13)
+            contentDescription = T.r("Lingua") + ": " + languages[now].second
+            setCompoundDrawablesWithIntrinsicBounds(v.icon("globe", 16, Colors.MUTED), null, null, null)
+            compoundDrawablePadding = v.dp(8)
+            setOnClickListener {
+                if (!doing)
+                    m.choose(T.r("Lingua"), languages.map { it.second }, now) { m.changeLanguage(languages[it].first) }
+            }
+        }
+    }
     override val view: View =
         ScrollView(m).apply {
             isFillViewport = true
@@ -55,6 +73,13 @@ class UnlockPage(m: MainActivity) : Page(m) {
                     note,
                     spacing = 14,
                 )
+            d.addView(
+                languageButton,
+                LinearLayout.LayoutParams(-2, -2).apply {
+                    gravity = Gravity.CENTER_HORIZONTAL
+                    topMargin = v.dp(14)
+                },
+            )
             d.addView(
                 v.figure(Logo(v.dp(64)), 64),
                 0,

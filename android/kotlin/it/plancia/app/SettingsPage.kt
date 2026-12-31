@@ -103,14 +103,11 @@ class SettingsPage(m: MainActivity) : Page(m) {
             )
         )
         head(T.r("Aspetto"))
-        val languages =
-            listOf("auto" to T.r("Come il telefono"), "it" to "Italiano", "en" to "English", "de" to "Deutsch")
+        val languages = m.languages
         val l = languages.indexOfFirst { it.first == m.prefs.language }
         up(
             choice(T.r("Lingua"), languages.map { it.second }, l, languages[maxOf(l, 0)].second, null) {
-                m.prefs.language = languages[it].first
-                m.applyLanguage()
-                m.language()
+                m.changeLanguage(languages[it].first)
                 refresh()
             }
         )

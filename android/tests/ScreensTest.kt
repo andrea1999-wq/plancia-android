@@ -369,6 +369,23 @@ class ScreensTest {
         }
     }
 
+    /** From the unlock screen the language changes at once and stays chosen; the vault is still closed. */
+    @Test
+    fun languageBeforeUnlocking() {
+        open(unlock = false)
+        touch("Lingua: Come il telefono")
+        touch("Deutsch")
+        waitFor("tedesco") { c("Entsperren") }
+        assertEquals("de", Preferences(c).language)
+        assertEquals(Archive.State.LOCKED, a.archive.state)
+        layOut()
+        covered()
+        capture("1c-lingua")
+        fields()[0].setText(PASSWORD)
+        touch("Entsperren")
+        waitFor("elenco") { c("Server Windows") }
+    }
+
     @Test
     fun edit() {
         open()
