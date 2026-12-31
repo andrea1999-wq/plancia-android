@@ -55,6 +55,11 @@ public final class Ssh implements Shell {
         default void route(String vpn) {}
     }
 
+    /** Experimental post-quantum methods, from the advanced settings. The established ones are always on. */
+    public static volatile boolean pqc;
+
+    private static final String ML = "mlkem768x25519-sha256", SN = "sntrup761x25519-sha512";
+
     static {
         String bc = "com.jcraft.jsch.bc.";
         // Android doesn't have these functions in its library: the Bouncy Castle ones included in the app are always
@@ -67,6 +72,11 @@ public final class Ssh implements Shell {
         JSch.setConfig("mlkem768", bc + "MLKEM768");
         JSch.setConfig("mlkem1024", bc + "MLKEM1024");
         JSch.setConfig("chacha20-poly1305@openssh.com", bc + "ChaCha20Poly1305");
+        // Same order as OpenSSH: first the hybrid post-quantum exchanges, then the classic ones. sntrup761 is for servers
+        // from OpenSSH 8.9 to 9.8, which don't know ML-KEM yet.
+        JSch.setConfig(
+                "kex",
+                JSch.getConfig("kex").replace(ML, ML + "," + SN + "," + SN + "@openssh.com"));
     }
 
     private final Ui ui;
@@ -396,8 +406,15 @@ public final class Ssh implements Shell {
         }
     }
 
-    /** Normally no SHA-1; the outdated ciphers only for devices that require them. */
+    /**
+     * Normally no SHA-1. With "legacy" the outdated methods come last: they are used only if the device knows nothing
+     * better.
+     */
     private static void old(Session s, boolean legacy) {
+        if (pqc) {
+            String last = SN + "@openssh.com", nist = "mlkem768nistp256-sha256,mlkem1024nistp384-sha384";
+            s.setConfig("kex", s.getConfig("kex").replace(last, last + "," + nist));
+        }
         if (legacy)
             for (String[] x :
                     new String[][] {
@@ -410,14 +427,13 @@ public final class Ssh implements Shell {
                         {"cipher.s2c", "aes256-cbc,aes192-cbc,aes128-cbc,3des-cbc"},
                         {"cipher.c2s", "aes256-cbc,aes192-cbc,aes128-cbc,3des-cbc"}
                     }) s.setConfig(x[0], s.getConfig(x[0]) + "," + x[1]);
-        else
-            for (String k : new String[] {"mac.s2c", "mac.c2s"}) {
-                StringBuilder m = new StringBuilder();
-                for (String x : s.getConfig(k).split(","))
-                    if (!x.contains("sha1") && !x.contains("md5"))
-                        m.append(m.length() > 0 ? "," : "").append(x);
-                s.setConfig(k, m.toString());
-            }
+        for (String k : new String[] {"mac.s2c", "mac.c2s"}) {
+            List<String> good = new ArrayList<>(), weak = new ArrayList<>();
+            for (String x : s.getConfig(k).split(","))
+                (x.contains("sha1") || x.contains("md5") ? weak : good).add(x);
+            if (legacy) good.addAll(weak);
+            s.setConfig(k, String.join(",", good));
+        }
     }
 
     private Session login(final Hop h, Session route) throws Exception {

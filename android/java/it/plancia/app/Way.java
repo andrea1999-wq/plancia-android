@@ -10,7 +10,7 @@ import java.util.*;
  */
 public final class Way {
     /** An error already explained for the user. */
-    public static final class Trouble extends IOException {
+    public static class Trouble extends IOException {
         public Trouble(String m) {
             super(m);
         }

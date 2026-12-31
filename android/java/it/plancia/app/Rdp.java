@@ -43,6 +43,24 @@ public final class Rdp extends Feed {
     private OutputStream out;
     private volatile TlsClientProtocol tls;
     public volatile String version = "";
+    private volatile boolean tls13;
+    private volatile long ready;
+
+    /** Right after the greeting: not while whoever is in front of the phone reads the certificate's question. */
+    private boolean isRecent() {
+        return System.nanoTime() - ready < 10_000_000_000L;
+    }
+
+    /** The server didn't answer in time. */
+    private static final class Silent extends Way.Trouble {
+        Silent(String m) {
+            super(m);
+        }
+    }
+
+    /** Servers that accept TLS 1.3 and then drop the connection: until the app restarts they get TLS 1.2. */
+    private static final Set<String> stumbles =
+            java.util.concurrent.ConcurrentHashMap.newKeySet();
     public byte[] answer;
     public final List<byte[]> chain = new ArrayList<>();
 
@@ -71,7 +89,24 @@ public final class Rdp extends Feed {
             if (!now.equals(known) && !ui.trust("rdp:" + label, known, now))
                 throw new Way.Trouble(T.r("Certificato di {0} non accettato", label));
             if (closed) throw new Way.Trouble(T.r("Annullato"));
-            pump(tls.getInputStream());
+            pump(
+                    new FilterInputStream(tls.getInputStream()) {
+                        private boolean any;
+
+                        /** Some servers accept TLS 1.3 and then drop the connection before saying anything. */
+                        @Override
+                        public int read(byte[] b, int from, int size) throws IOException {
+                            int n = -1;
+                            try {
+                                n = super.read(b, from, size);
+                                return n;
+                            } finally {
+                                if (n > 0) any = true;
+                                else if (n < 0 && !any && !closed && tls13 && isRecent())
+                                    stumbles.add(host + ":" + port);
+                            }
+                        }
+                    });
         } catch (Exception e) {
             close();
             throw e;
@@ -81,10 +116,15 @@ public final class Rdp extends Feed {
     /** TCP, first greeting and TLS: at the end `chain` holds the server's certificate. */
     private void greet(String host, int port, byte[] hello, boolean legacy, Way.Near near)
             throws IOException {
-        // First TLS 1.2 with modern ciphers: Windows Server 2025 closes this library's TLS 1.3. 1.3 is needed only for
-        // those that accept nothing else.
-        IOException first = null;
-        for (boolean tls13 : new boolean[] {false, true}) {
+        // From the best to the oldest: TLS 1.3 and 1.2 together, then 1.2 alone for servers that stumble over 1.3. The
+        // outdated ciphers come last, only if allowed, and RSA key exchange after all the others: offered straight
+        // away, some Windows pick it even though they know better.
+        boolean pqc = Ssh.pqc;
+        IOException why = null;
+        String where = host + ":" + port;
+        // For those that stumble 1.2 comes first, but 1.3 stays: they may know nothing else.
+        int[] steps = stumbles.contains(where) ? new int[] {1, 0, 2, 3} : new int[] {0, 1, 2, 3};
+        for (int step : legacy ? steps : Arrays.copyOf(steps, 2)) {
             if (closed) throw new Way.Trouble(T.r("Annullato"));
             duct = near == null ? Way.tcp(host, port, 1500) : way.dial(host, port, near);
             in = duct.in;
@@ -99,17 +139,21 @@ public final class Rdp extends Feed {
                         T.r(
                                 "Il server offre solo la vecchia sicurezza RDP senza TLS: attiva TLS o NLA sul server"));
             try {
-                secure(host, legacy, tls13);
-                first = null;
+                secure(host, step, pqc);
+                why = null;
                 break;
             } catch (IOException e) {
                 if (closed) throw e;
-                if (first == null) first = e;
+                if (why == null || step > 1) why = e;
                 way.done(duct);
                 chain.clear();
+                if (step == 1) stumbles.remove(where);
+                // Silence says nothing about the ciphers: not a reason to go down to the outdated ones.
+                if (e instanceof Silent && step != steps[0]) break;
             }
         }
-        if (first != null) throw first;
+        if (why != null) throw why;
+        ready = System.nanoTime();
         duct.patience(0);
         if (chain.isEmpty())
             throw new Way.Trouble(T.r("Il server RDP non ha presentato un certificato"));
@@ -163,19 +207,50 @@ public final class Rdp extends Feed {
         }
     }
 
-    private void secure(final String host, final boolean legacy, final boolean tls13)
-            throws IOException {
+    /** `step`: 0 = TLS 1.3 and 1.2, 1 = only 1.2, 2 = also SHA-1 and TLS 1.0, 3 = also RSA key exchange. */
+    private void secure(final String host, final int step, final boolean pqc) throws IOException {
+        final boolean legacy = step > 1;
+        tls13 = false;
         tls = new TlsClientProtocol(in, out);
         try {
             tls.connect(
                     new DefaultTlsClient(new Crypto()) {
                         @Override
                         protected ProtocolVersion[] getSupportedVersions() {
-                            return (tls13 ? ProtocolVersion.TLSv13 : ProtocolVersion.TLSv12)
+                            return (step == 0 ? ProtocolVersion.TLSv13 : ProtocolVersion.TLSv12)
                                     .downTo(
                                             legacy
                                                     ? ProtocolVersion.TLSv10
                                                     : ProtocolVersion.TLSv12);
+                        }
+
+                        /**
+                         * Without this extension Windows Server 2025 doesn't know which ticket to prepare and closes with
+                         * "internal_error" right after the greeting.
+                         */
+                        @Override
+                        public Hashtable getClientExtensions() throws IOException {
+                            Hashtable e =
+                                    TlsExtensionsUtils.ensureExtensionsInitialised(
+                                            super.getClientExtensions());
+                            if (step == 0)
+                                TlsExtensionsUtils.addPSKKeyExchangeModesExtension(
+                                        e, new short[] {PskKeyExchangeMode.psk_dhe_ke});
+                            return e;
+                        }
+
+                        /** The hybrids first: a Windows may have only one of the three turned on. */
+                        @Override
+                        protected Vector getSupportedGroups(Vector roles) {
+                            Vector g = super.getSupportedGroups(roles);
+                            if (step == 0 && pqc)
+                                g.addAll(
+                                        0,
+                                        Arrays.asList(
+                                                NamedGroup.X25519MLKEM768,
+                                                NamedGroup.SecP384r1MLKEM1024,
+                                                NamedGroup.SecP256r1MLKEM768));
+                            return g;
                         }
 
                         @Override
@@ -205,8 +280,9 @@ public final class Rdp extends Feed {
                                 CipherSuite.TLS_RSA_WITH_AES_256_CBC_SHA,
                                 CipherSuite.TLS_RSA_WITH_AES_128_CBC_SHA
                             };
-                            int[] all = Arrays.copyOf(base, base.length + old.length);
-                            System.arraycopy(old, 0, all, base.length, old.length);
+                            int more = step == 2 ? 2 : old.length; // the first two are still ECDHE
+                            int[] all = Arrays.copyOf(base, base.length + more);
+                            System.arraycopy(old, 0, all, base.length, more);
                             return all;
                         }
 
@@ -262,20 +338,27 @@ public final class Rdp extends Feed {
                         public void notifyServerVersion(ProtocolVersion v) throws IOException {
                             super.notifyServerVersion(v);
                             version = v.toString();
+                            tls13 = v.equals(ProtocolVersion.TLSv13);
                         }
                     });
         } catch (IOException e) {
-            String m = String.valueOf(e.getMessage());
+            String m = String.valueOf(e.getMessage()),
+                    text = T.r("TLS con il server RDP non riuscito: {0}", m);
+            if (e instanceof InterruptedIOException) throw new Silent(text);
+            short alert = e instanceof TlsFatalAlert ? ((TlsFatalAlert) e).getAlertDescription() : -1;
+            if (e instanceof TlsFatalAlertReceived)
+                alert = ((TlsFatalAlertReceived) e).getAlertDescription();
             if (!legacy
-                    && (e instanceof TlsFatalAlertReceived
+                    && (alert == AlertDescription.handshake_failure
+                            || alert == AlertDescription.protocol_version
+                            || alert == AlertDescription.insufficient_security
                             || e instanceof EOFException
-                            || m.contains("protocol_version")
-                            || m.contains("handshake_failure")
-                            || m.contains("closed")))
-                throw new Way.Trouble(
+                            || e instanceof SocketException))
+                text =
                         T.r(
-                                "Il server non accetta TLS 1.2. Se è un Windows vecchio, attiva \"Permetti cifrature vecchie\" nella sessione"));
-            throw new Way.Trouble(T.r("TLS con il server RDP non riuscito: {0}", m));
+                                "Nessuna cifratura attuale in comune con il server, oppure ha chiuso la connessione ({0}). Solo se è un Windows fino a 7 / Server 2008 R2, attiva \"Permetti cifrature vecchie\" nella sessione",
+                                m);
+            throw new Way.Trouble(text);
         }
     }
 }

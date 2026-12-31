@@ -302,6 +302,7 @@ class Widgets(val c: Context) {
         note: String?,
         value: Boolean,
         enabled: Boolean = true,
+        hue: Int = Colors.MUTED,
         change: (Boolean) -> Unit,
     ): CheckBox =
         CheckBox(c).apply {
@@ -312,7 +313,7 @@ class Widgets(val c: Context) {
                         val a = length
                         append(note)
                         setSpan(android.text.style.RelativeSizeSpan(.867f), a, length, 0)
-                        setSpan(android.text.style.ForegroundColorSpan(Colors.MUTED), a, length, 0)
+                        setSpan(android.text.style.ForegroundColorSpan(hue), a, length, 0)
                     }
             textSize = 15f
             setTextColor(Colors.TEXT)

@@ -17,6 +17,18 @@ class Preferences(c: Context) {
         get() = p.getInt("blocco", 5)
         set(n) = p.edit().putInt("blocco", n.coerceIn(1, 60)).apply()
 
+    /** Experimental post-quantum methods. */
+    var pqc
+        get() = p.getBoolean("pqc", false)
+        set(s) {
+            p.edit().putBoolean("pqc", s).apply()
+            Ssh.pqc = s
+        }
+
+    init {
+        Ssh.pqc = pqc
+    }
+
     var screenshots
         get() = p.getBoolean("schermate", false)
         set(s) = p.edit().putBoolean("schermate", s).apply()

@@ -315,6 +315,16 @@ public class Phone {
         }
     }
 
+    /** What an RDP server negotiated with the phone. */
+    static String desk(int port, boolean legacy) throws Exception {
+        byte[] hello = {3, 0, 0, 19, 14, (byte) 0xe0, 0, 0, 0, 0, 0, 1, 0, 8, 0, 3, 0, 0, 0};
+        Rdp r = new Rdp(new U(), NO, null);
+        r.open("127.0.0.1", port, hello, legacy);
+        String said = new String(r.next(), StandardCharsets.UTF_8);
+        r.close();
+        return said;
+    }
+
     public static void main(String[] a) throws Exception {
         String T = a[0];
         Set<String> only = a.length > 1 ? new HashSet<>(Arrays.asList(a[1].split(","))) : null;
@@ -855,6 +865,25 @@ public class Phone {
                                 .startsWith("127.0.0.1:22931 non risponde"),
                         "certificato non valido");
                 ok("S3: certificato non valido rifiutato");
+            }
+            if (only == null || only.contains("desk")) {
+                check(desk(22961, true).equals("TLSv1.2 ECDHE-RSA-AES256-GCM-SHA384"), "preferenza");
+                check(desk(22963, true).startsWith("TLSv1.3 "), "vecchie permesse");
+                check(desk(22963, false).startsWith("TLSv1.3 "), "di norma");
+                ok("RDP: cifrature vecchie permesse, ma si usa sempre la migliore");
+                check(desk(22962, true).equals("TLSv1 AES256-SHA"), "Windows vecchio");
+                check(
+                        fails(() -> desk(22962, false)).contains("Permetti cifrature vecchie"),
+                        "vecchie non permesse");
+                ok("RDP: un Windows vecchio si raggiunge solo se permesso");
+                check(desk(22964, true).equals("TLSv1 ECDHE-RSA-AES256-SHA"), "RSA per ultimo");
+                ok("RDP: lo scambio RSA si propone solo per ultimo");
+                check(desk(22965, false).isEmpty(), "TLS 1.3 interrotto");
+                check(desk(22965, false).startsWith("TLSv1.2 ECDHE"), "secondo tentativo");
+                ok("RDP: chi si blocca con TLS 1.3 al secondo tentativo riceve TLS 1.2");
+                check(desk(22966, false).isEmpty(), "linea caduta");
+                check(desk(22966, false).startsWith("TLSv1.3 "), "solo TLS 1.3");
+                ok("RDP: una linea caduta non esclude chi conosce solo TLS 1.3");
             }
         } catch (Throwable e) {
             code = 1;

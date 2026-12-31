@@ -87,8 +87,8 @@ class EditPage(m: MainActivity, before: JSONObject?) : Page(m) {
         )
     }
 
-    private fun checkbox(k: String, name: String, note: String? = null) =
-        v.checkbox(name, note, f.optBoolean(k)) {
+    private fun checkbox(k: String, name: String, note: String? = null, hue: Int = Colors.MUTED) =
+        v.checkbox(name, note, f.optBoolean(k), hue = hue) {
             put(k, if (it) true else null)
             if (k == "legacy") return@checkbox
         }
@@ -240,7 +240,16 @@ class EditPage(m: MainActivity, before: JSONObject?) : Page(m) {
                 }
             )
         }
-        if (ssh || e("rdp")) up(checkbox("legacy", T.r("Permetti cifrature vecchie (solo per apparati datati)")))
+        if (ssh || e("rdp"))
+            up(
+                checkbox(
+                    "legacy",
+                    T.r("Permetti cifrature vecchie"),
+                    if (ssh) T.r("Solo per switch e apparati datati (SHA-1, CBC), sconsigliato")
+                    else T.r("Solo per Windows fino a 7 / Server 2008 R2, sconsigliato"),
+                    Colors.WARN,
+                )
+            )
         if (e("ssh"))
             up(
                 checkbox(

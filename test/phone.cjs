@@ -1,7 +1,7 @@
 // Builds the phone's Java part and tests it on this PC against real servers. SERVER = folder with the programs, S3GW =
 // versitygw,
 // CONSCRYPT = conscrypt-openjdk-uber.jar (Android's TLS), OPENVPN = openvpn 2.7 for this PC (android/vpn/openvpn.sh),
-// BANCO = folder with `headscale` and `peer` (headscale/test, built), SOLO=ssh,vpn,ovpn,mesh,telnet,ftp,s3.
+// BANCO = folder with `headscale` and `peer` (headscale/test, built), SOLO=ssh,vpn,ovpn,mesh,telnet,ftp,s3,desk.
 const { spawn, execFileSync } = require('node:child_process'),
   fs = require('node:fs'),
   os = require('node:os'),
@@ -77,7 +77,7 @@ const port = async p => {
       execFileSync('ssh-keygen', ['-q', '-t', 'ed25519', '-N', '', '-f', T + '/host' + p])
       fs.writeFileSync(
         `${T}/sshd${p}`,
-        `Port ${p}\nListenAddress 127.0.0.1\nHostKey ${T}/host${p}\nAuthorizedKeysFile ${T}/id.pub\nPasswordAuthentication no\nUsePAM no\nPidFile none\nStrictModes no\nSubsystem sftp internal-sftp\nAllowTcpForwarding yes\nMaxStartups 50\n`,
+        `Port ${p}\nListenAddress 127.0.0.1\nHostKey ${T}/host${p}\nAuthorizedKeysFile ${T}/id.pub\nPasswordAuthentication no\nUsePAM no\nPidFile none\nStrictModes no\nSubsystem sftp internal-sftp\nAllowTcpForwarding yes\nMaxStartups 50\n${p === 22944 ? 'KexAlgorithms sntrup761x25519-sha512@openssh.com\n' : ''}`,
       )
       run('/usr/sbin/sshd', ['-D', '-e', '-f', `${T}/sshd${p}`])
       await port(p)
@@ -387,6 +387,53 @@ const port = async p => {
         .on('tlsClientError', () => {})
         .listen(22931, '127.0.0.1')
     }
+    if (want('desk')) {
+      execFileSync(
+        'openssl',
+        'req -x509 -newkey rsa:2048 -nodes -days 9 -subj /CN=rdp'
+          .split(' ')
+          .concat('-keyout', T + '/d.key', '-out', T + '/d.crt'),
+        { stdio: 'ignore' },
+      )
+      // Only the start of an RDP server: greeting, TLS, then it says what was negotiated.
+      const desk = async (p, o) => {
+        let seen = 0
+        const secureContext = tls.createSecureContext({
+          key: fs.readFileSync(T + '/d.key'),
+          cert: fs.readFileSync(T + '/d.crt'),
+          honorCipherOrder: true,
+          ...o,
+        })
+        net
+          .createServer(c => {
+            c.on('error', () => {})
+            c.once('data', () => {
+              c.write(Buffer.from('030000130ed000001234000200080002000000', 'hex'))
+              const s = new tls.TLSSocket(c, { isServer: true, secureContext })
+              s.on('error', () => {})
+              s.on('secure', () =>
+                o.stumbles && s.getProtocol() === 'TLSv1.3' && !(o.stumbles === 'once' && seen++)
+                  ? c.destroy()
+                  : s.write(s.getProtocol() + ' ' + s.getCipher().name),
+              )
+            })
+          })
+          .listen(p, '127.0.0.1')
+        await port(p)
+      }
+      // A Windows that prefers the old key exchange, one up to 2008 R2, a current one.
+      await desk(22961, { maxVersion: 'TLSv1.2', ciphers: 'AES256-GCM-SHA384:ECDHE-RSA-AES256-GCM-SHA384' })
+      await desk(22962, { minVersion: 'TLSv1', maxVersion: 'TLSv1', ciphers: 'AES256-SHA@SECLEVEL=0' })
+      await desk(22963, {})
+      // One that knows better but prefers the old exchange, and one that accepts TLS 1.3 and then hangs up.
+      await desk(22964, {
+        minVersion: 'TLSv1',
+        maxVersion: 'TLSv1',
+        ciphers: 'AES256-SHA:ECDHE-RSA-AES256-SHA@SECLEVEL=0',
+      })
+      await desk(22965, { stumbles: true })
+      await desk(22966, { stumbles: 'once', minVersion: 'TLSv1.3' })
+    }
     const rdp = await new Promise(y => {
       const c = net
         .connect(3389, '127.0.0.1', () => {
@@ -408,7 +455,7 @@ const port = async p => {
           ].join(':'),
           'it.plancia.app.Phone',
           T,
-          only?.join(',') ?? 'ssh,vpn,ovpn,mesh,telnet,ftp,s3',
+          only?.join(',') ?? 'ssh,vpn,ovpn,mesh,telnet,ftp,s3,desk',
           path.resolve(J, 'vpn-linux'),
           ...(rdp ? ['rdp'] : []),
         ],

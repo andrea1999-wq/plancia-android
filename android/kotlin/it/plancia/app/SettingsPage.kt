@@ -131,6 +131,18 @@ class SettingsPage(m: MainActivity) : Page(m) {
                     },
             )
         )
+        head(T.r("Avanzate"))
+        up(
+            v.checkbox(
+                T.r("Metodi post-quantistici sperimentali"),
+                T.r(
+                    "Plancia usa già da sola quelli consolidati, se il server li conosce. Qui si aggiungono i più nuovi: ML-KEM per i desktop remoti e altre combinazioni per SSH. Spegnilo se un server non si collega più."
+                ),
+                m.prefs.pqc,
+            ) {
+                m.prefs.pqc = it
+            }
+        )
         head(T.r("Informazioni"))
         up(
             settingRow(
