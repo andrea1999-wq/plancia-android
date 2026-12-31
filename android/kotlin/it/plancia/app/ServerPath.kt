@@ -22,6 +22,28 @@ val JSONObject.port
 val JSONObject.ssh
     get() = kind == "ssh" || kind == "sftp" || kind == "mosh"
 
+/** Entries of the vault. */
+interface Items {
+    fun allOf(kind: String): List<JSONObject>
+
+    fun item(id: String?): JSONObject?
+}
+
+/**
+ * What the rules on identities look at, as it was when a connection started: a lock halfway empties the vault, but it
+ * must not change who is recognised. Without passwords and keys.
+ */
+private class Then(a: Items) : Items {
+    private val items =
+        a.allOf("session").map {
+            JSONObject(it, arrayOf("id", "type", "name", "kind", "host", "port", "folder", "vpnId", "jumpId"))
+        } + listOf("hostkey", "sicurezza", "hostca").flatMap(a::allOf)
+
+    override fun allOf(kind: String) = items.filter { it.s("type") == kind }
+
+    override fun item(id: String?) = items.find { it.id == id }
+}
+
 /**
  * Which server an identity already accepted belongs to: same rules as src-tauri/src/ident.rs. Each session has its own,
  * because two customers can have a server at the same address.
@@ -35,22 +57,22 @@ object Identity {
     /** Same group and same way: it is the same server saved twice, for example SSH and SFTP. */
     private fun sameWay(a: JSONObject, b: JSONObject) = listOf("folder", "vpnId", "jumpId").all { a.s(it) == b.s(it) }
 
-    private fun sameAddress(a: Archive, x: JSONObject) =
+    private fun sameAddress(a: Items, x: JSONObject) =
         a.allOf("session").filter { it.id != x.id && oldKey(it) == oldKey(x) }
 
     /**
      * Which protection this server has already used: "nla" = the password never arrives in the clear, "tls" or "chiaro"
-     * = the user agreed to do without. The same entries as the PC.
+     * = the user agreed to do without, "ca" = SSH, it had a valid certificate. The same entries as the PC.
      */
-    fun protection(a: Archive, x: JSONObject) = a.item("sicurezza:" + keyOf(x))?.o("level")
+    fun protection(a: Items, x: JSONObject) = a.item("sicurezza:" + keyOf(x))?.o("level")
 
-    private fun savedFingerprint(a: Archive, id: String) = a.item(id)?.o("fingerprint")
+    private fun savedFingerprint(a: Items, id: String) = a.item(id)?.o("fingerprint")
 
     /**
      * Fingerprint already accepted. The old one, tied to the address alone, is valid if no other saved server has the
      * same one.
      */
-    fun known(a: Archive, x: JSONObject): String? {
+    fun known(a: Items, x: JSONObject): String? {
         val l = sameAddress(a, x)
         val neighbours = l.filter { sameWay(x, it) }
         return savedFingerprint(a, keyOf(x))
@@ -59,7 +81,7 @@ object Identity {
     }
 
     /** Another saved server, at the same address but elsewhere, that has exactly this identity. */
-    fun twin(a: Archive, x: JSONObject, now: String) =
+    fun twin(a: Items, x: JSONObject, now: String) =
         sameAddress(a, x)
             .find { !sameWay(x, it) && savedFingerprint(a, keyOf(it)) == now }
             ?.let { if (it.s("folder").isEmpty()) it.name else "${it.s("folder").replace("/", " / ")} / ${it.name}" }
@@ -69,7 +91,7 @@ object Identity {
  * Everything needed to reach a server: SSH bridges from the first to be reached, known identities and VPN. For SSH the
  * last of the bridges is the server itself.
  */
-class ServerPath(val known: Map<String, String>, val vpn: Vpn.Profile?, val hops: List<Ssh.Hop>) {
+class ServerPath(val known: Map<String, String>, val vpn: Vpn.Profile?, val hops: List<Ssh.Hop>, val items: Items) {
     companion object {
         /**
          * What the Java part calls a server when it asks about its identity. For SSH there is the session too: a bridge
@@ -78,7 +100,7 @@ class ServerPath(val known: Map<String, String>, val vpn: Vpn.Profile?, val hops
         fun labelOf(h: JSONObject) = if (h.ssh) "${h.host}:${h.port}#${h.id}" else "${h.kind}:${h.host}:${h.port}"
 
         /** The server of this way (the last one or a bridge) that the Java part is talking about. */
-        fun who(a: Archive, s: JSONObject, label: String): JSONObject {
+        fun who(a: Items, s: JSONObject, label: String): JSONObject {
             var h: JSONObject? = s
             var n = 0
             while (h != null && n++ < 7) {
@@ -132,7 +154,7 @@ class ServerPath(val known: Map<String, String>, val vpn: Vpn.Profile?, val hops
                         if (headscale) own = java.util.function.Predicate { Motore.sameSite(v.s("server"), it) }
                     }
                 }
-            return ServerPath(known, vpn, l.map { hop(a, it) })
+            return ServerPath(known, vpn, l.map { hop(a, it) }, Then(a))
         }
 
         private fun hop(a: Archive, h: JSONObject): Ssh.Hop {
@@ -158,6 +180,8 @@ class ServerPath(val known: Map<String, String>, val vpn: Vpn.Profile?, val hops
                 password = h.o("password")
                 key = keyItem
                 passphrase = k?.o("passphrase")
+                certificate = k?.o("certificate")
+                keyName = k?.name
             }
         }
 

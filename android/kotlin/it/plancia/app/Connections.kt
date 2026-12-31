@@ -39,10 +39,19 @@ class Connections(val m: MainActivity) {
         }
     }
 
-    /** Confirmation of a server's identity. If the answer is yes it is remembered in the vault. */
-    fun confirmIdentity(s: JSONObject, known: String?, now: String): Boolean {
+    /**
+     * Confirmation of a server's identity. If the answer is yes it is remembered in the vault. `doubt` = something to
+     * say first; true = it is alarming.
+     */
+    fun confirmIdentity(
+        s: JSONObject,
+        known: String?,
+        now: String,
+        items: Items = m.archive,
+        doubt: Pair<String, Boolean>? = null,
+    ): Boolean {
         val label = "${s.host}:${s.port}"
-        val other = Identity.twin(m.archive, s, now)
+        val other = Identity.twin(items, s, now)
         val what =
             when (s.kind) {
                 "rdp" -> T.r("Il certificato RDP")
@@ -51,13 +60,14 @@ class Connections(val m: MainActivity) {
                 else -> T.r("La chiave SSH")
             }
         val text =
-            (if (other == null) ""
-            else
-                T.r(
-                    "ATTENZIONE: sta rispondendo il server già salvato come \"{0}\". Se \"{1}\" è un altro server, annulla: sei nella rete sbagliata.",
-                    other,
-                    s.name,
-                ) + "\n\n") +
+            (if (doubt == null) "" else doubt.first + "\n\n") +
+                (if (other == null) ""
+                else
+                    T.r(
+                        "ATTENZIONE: sta rispondendo il server già salvato come \"{0}\". Se \"{1}\" è un altro server, annulla: sei nella rete sbagliata.",
+                        other,
+                        s.name,
+                    ) + "\n\n") +
                 if (known != null)
                     T.r(
                         "Potrebbe rispondere qualcun altro al posto del server: se accetti, riceve la tua password.\n\nAccetta solo se sai perché è cambiata (server reinstallato o certificato rifatto da te o da chi lo gestisce). Se non lo sai, annulla e chiedi.\n\nPrima: {0}\nAdesso: {1}",
@@ -72,7 +82,7 @@ class Connections(val m: MainActivity) {
                     else T.r("Prima connessione a {0}", label),
                     text,
                     ok = if (known != null) T.r("Accetta la nuova identità") else T.r("Mi fido"),
-                    danger = known != null || other != null,
+                    danger = known != null || other != null || doubt?.second == true,
                     outcome = it,
                 )
             } != null
@@ -204,16 +214,27 @@ open class Prompts(
 ) : Ssh.Ui {
     override fun known(label: String) = path.known[label]
 
-    override fun trust(label: String, known: String?, now: String) =
-        r.confirmIdentity(ServerPath.who(r.m.archive, s, label), known, now)
+    private fun who(label: String) = ServerPath.who(path.items, s, label)
 
-    override fun renewed(label: String, now: String) = r.remember(ServerPath.who(r.m.archive, s, label), now)
+    override fun trust(label: String, known: String?, now: String) = trust(who(label), known, now, null)
 
-    override fun open(label: String) =
-        Identity.protection(r.m.archive, ServerPath.who(r.m.archive, s, label)) == "pubblico"
+    fun trust(x: JSONObject, known: String?, now: String, doubt: Pair<String, Boolean>?): Boolean {
+        if (!r.confirmIdentity(x, known, now, path.items, doubt)) return false
+        // Confirmed by hand: a CA has to ask again before another key takes its place.
+        if (Identity.protection(r.m.archive, x) == "ca") r.passwordAllowed(x, "a mano")
+        return true
+    }
+
+    override fun certs(h: Ssh.Hop) =
+        if (h.certificate == null && path.items.allOf("hostca").isEmpty()) null
+        else ServerCerts(r, this, path.items, who(h.label), h)
+
+    override fun renewed(label: String, now: String) = r.remember(who(label), now)
+
+    override fun open(label: String) = Identity.protection(r.m.archive, who(label)) == "pubblico"
 
     override fun settled(label: String, open: Boolean) =
-        r.passwordAllowed(ServerPath.who(r.m.archive, s, label), if (open) "pubblico" else "a mano")
+        r.passwordAllowed(who(label), if (open) "pubblico" else "a mano")
 
     override fun ask(title: String, text: String?, labels: Array<String>, secret: BooleanArray) =
         r.waitForAnswer {

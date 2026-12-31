@@ -40,6 +40,10 @@ public class Phone {
             return yes ? new String[l.length] : null;
         }
 
+        public Ssh.Certs certs(Ssh.Hop h) {
+            return h.certificate == null ? null : new Certificates(h);
+        }
+
         public void data(String t) {
             text.append(t);
         }
@@ -50,6 +54,59 @@ public class Phone {
 
         public void via(String v) {
             via = v;
+        }
+    }
+
+    /** Here without the engine: only what passes through the Java part. */
+    static class Certificates implements Ssh.Certs {
+        static final List<String> seen = new CopyOnWriteArrayList<>();
+        static String wrong;
+        final Ssh.Hop h;
+
+        Certificates(Ssh.Hop h) {
+            this.h = h;
+        }
+
+        public boolean asks() {
+            return true;
+        }
+
+        public String unsure() {
+            return null;
+        }
+
+        public String odd(byte[] certificate, byte[] key) {
+            String c = new String(certificate, StandardCharsets.ISO_8859_1),
+                    k = new String(key, StandardCharsets.ISO_8859_1);
+            check(c.contains(k.substring(k.length() - 32)), "il certificato è di questa chiave");
+            seen.add(c.substring(4, 4 + "ssh-ed25519-cert-v01@openssh.com".length()));
+            return wrong;
+        }
+
+        public boolean vouched(String known, String now) {
+            return true;
+        }
+
+        public boolean trust(String known, String now, String odd) {
+            seen.add("chiave: " + odd);
+            return true;
+        }
+
+        public boolean before() {
+            return false;
+        }
+
+        public boolean same(byte[] certificate, byte[] key) {
+            return false;
+        }
+
+        public Ssh.Cert own(byte[] key) {
+            String[] l = h.certificate.split(" ");
+            Ssh.Cert c = new Ssh.Cert();
+            c.type = l[0];
+            c.blob = Base64.getDecoder().decode(l[1]);
+            c.names = "io";
+            return c;
         }
     }
 
@@ -90,6 +147,11 @@ public class Phone {
         h.user = System.getProperty("user.name");
         h.key = key;
         return h;
+    }
+
+    static String read(String dir, String f) throws IOException {
+        return new String(
+                java.nio.file.Files.readAllBytes(Paths.get(dir, f)), StandardCharsets.UTF_8);
     }
 
     static final List<Ssh.Hop> NO = Collections.emptyList();
@@ -364,6 +426,23 @@ public class Phone {
                                         "127.0.0.1:1 rifiuta la connessione: servizio spento o porta sbagliata"),
                         "porta chiusa");
                 ok("errori spiegati");
+                Ssh.Hop first = hop("127.0.0.1", 22942, read(T, "idc")),
+                        second = hop("127.0.0.1", 22944, first.key);
+                check(shell(null, first).startsWith("Accesso rifiutato da"), "senza certificato");
+                first.certificate = second.certificate = read(T, "idc-cert.pub");
+                String type = "ssh-ed25519-cert-v01@openssh.com";
+                check(shell(null, first, second).equals("aperta"), "certificato");
+                check(Certificates.seen.equals(Arrays.asList(type, type)), "" + Certificates.seen);
+                // Where the usual key is already known there would be no question.
+                known.clear();
+                Certificates.seen.clear();
+                Certificates.wrong = "scaduto";
+                check(shell(null, first, second).equals("aperta"), "certificato non valido");
+                check(
+                        Certificates.seen.equals(
+                                Arrays.asList(type, "chiave: scaduto", type, "chiave: scaduto")),
+                        "" + Certificates.seen);
+                ok("certificati di utente e server, anche attraverso un ponte");
                 aside(key, T);
                 Files f =
                         new Files.Sftp(new U(), Arrays.asList(hop("127.0.0.1", 22942, key)), null);

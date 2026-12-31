@@ -179,7 +179,7 @@ class MainActivity : Activity() {
                 showUnlock()
             }
             // What was being edited disappears with the lock; the open connections don't.
-            stack.removeAll { it is EditPage || it is SettingsPage }
+            stack.removeAll { it is EditPage || it is SettingsPage || it is HostCaPage || it is HostCaEditPage }
             showQuestion()
             lockPage!!.refresh()
             return

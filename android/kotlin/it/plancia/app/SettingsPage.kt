@@ -74,6 +74,20 @@ class SettingsPage(m: MainActivity) : Page(m) {
                 m.guardScreen()
             }
         )
+        up(
+            settingRow(
+                v.column(
+                        v.label(T.r("CA dei server"), 16),
+                        v.label(
+                            a.allOf("hostca").joinToString { it.name }.ifEmpty { T.r(HostCaPage.NONE) },
+                            13,
+                            Colors.MUTED,
+                        ),
+                    )
+                    .apply { layoutParams = v.fillRest() },
+                v.button(T.r("Gestisci")) { m.go(HostCaPage(m)) },
+            )
+        )
         head(T.r("Sincronizzazione"))
         val s = a.sync
         val good = s == Archive.Sync.OK || s == Archive.Sync.WORKING
@@ -169,20 +183,6 @@ class SettingsPage(m: MainActivity) : Page(m) {
             }
         )
     }
-
-    private fun choice(name: String, items: List<String>, i: Int, now: String, note: String?, perform: (Int) -> Unit) =
-        v.labelled(
-            name,
-            v.label(now, 16).apply {
-                minHeight = v.dp(48)
-                gravity = Gravity.CENTER_VERTICAL
-                setPadding(v.dp(14), 0, v.dp(14), 0)
-                background = v.ripple(v.rounded(Colors.CARD, 13, Colors.LINE), 13)
-                setCompoundDrawablesWithIntrinsicBounds(null, null, v.icon("apre", 16), null)
-                setOnClickListener { m.choose(name, items, i, perform) }
-            },
-            note,
-        )
 
     private fun setFontSize(n: Int) {
         m.prefs.fontSize = n

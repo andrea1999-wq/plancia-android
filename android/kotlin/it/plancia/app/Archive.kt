@@ -37,7 +37,7 @@ class Archive(
     private val fingerprints: Fingerprints,
     private val background: Executor,
     private val onChange: () -> Unit,
-) {
+) : Items {
     enum class State {
         LOADING,
         NEW,
@@ -88,9 +88,9 @@ class Archive(
         onChange()
     }
 
-    fun allOf(kind: String) = items.filter { it.optString("type") == kind && !it.optBoolean("deleted") }
+    override fun allOf(kind: String) = items.filter { it.optString("type") == kind && !it.optBoolean("deleted") }
 
-    fun item(id: String?) =
+    override fun item(id: String?) =
         if (id.isNullOrEmpty()) null else items.find { it.optString("id") == id && !it.optBoolean("deleted") }
 
     // ---------- unlocking: to be called on `queue` ----------

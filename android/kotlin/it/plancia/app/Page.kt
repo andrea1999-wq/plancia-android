@@ -17,6 +17,28 @@ abstract class Page(val m: MainActivity) {
 
     /** True = the screen has already taken care of it. */
     open fun goBack() = false
+
+    /** A field with a list to choose from. `now` = what is shown, that of number `i`. */
+    protected fun choice(
+        name: String,
+        items: List<String>,
+        i: Int,
+        now: String,
+        note: String?,
+        perform: (Int) -> Unit,
+    ) =
+        v.labelled(
+            name,
+            v.label(now, 16).apply {
+                minHeight = v.dp(48)
+                gravity = Gravity.CENTER_VERTICAL
+                setPadding(v.dp(14), 0, v.dp(14), 0)
+                background = v.ripple(v.rounded(Colors.CARD, 13, Colors.LINE), 13)
+                setCompoundDrawablesWithIntrinsicBounds(null, null, v.icon("apre", 16), null)
+                setOnClickListener { m.choose(name, items, i, perform) }
+            },
+            note,
+        )
 }
 
 /** The kinds of session, like src/ui/kinds.ts. `how`: term, file, desk or ext. */

@@ -135,6 +135,68 @@ object Motore {
     fun headscale(server: String, secret: String, key: String, phone: String) =
         perform("headscale", "server" to server, "segreto" to secret, "chiave" to key, "telefono" to phone) as String
 
+    /**
+     * The CAs that may answer for a server: fingerprints and names. `unsure` = why one that covers it doesn't count.
+     */
+    class Cas(val keys: JSONArray, val names: String, val unsure: String?)
+
+    /** `a` must be without passwords: it all goes to the engine as text. */
+    fun cas(a: Items, x: JSONObject): Cas {
+        val o =
+            perform(
+                "cas",
+                "ca" to JSONArray(a.allOf("hostca")),
+                "sessioni" to JSONArray(a.allOf("session")),
+                "sessione" to x,
+            )
+                as JSONObject
+        return Cas(o.getJSONArray("chiavi"), o.getString("nomi"), o.o("incerta"))
+    }
+
+    /** What is wrong with a server's certificate; null = nothing, and it vouches for exactly this key. */
+    fun odd(certificate: ByteArray, key: ByteArray, cas: Cas, host: String): String? {
+        val r =
+            perform(
+                "garante",
+                "certificato" to encoded(certificate),
+                "chiave" to encoded(key),
+                "cas" to cas.keys,
+                "host" to host,
+            )
+        return if (r == JSONObject.NULL) null else r as String
+    }
+
+    /** A user's certificate (-cert.pub). `end` = "" if it never expires; `why` = why it can't be used now. */
+    class UserCert(
+        val type: String,
+        val bytes: ByteArray,
+        val text: String,
+        val names: String,
+        val end: String,
+        val why: String?,
+    )
+
+    /** `key` = the public key it must belong to, null if it can't be read. */
+    fun certificate(text: String, key: ByteArray?, name: String): UserCert {
+        val o = perform("certificato", "testo" to text, "chiave" to key?.let(::encoded), "nome" to name) as JSONObject
+        return UserCert(
+            o.getString("tipo"),
+            java.util.Base64.getDecoder().decode(o.getString("dati")),
+            o.getString("testo"),
+            o.getString("nomi"),
+            o.getString("fino"),
+            o.o("perche"),
+        )
+    }
+
+    /** A CA about to be saved: its fields, clean, and the question to ask. */
+    fun hostCa(v: JSONObject): Pair<JSONObject, String> {
+        val o = perform("ca", "voce" to v) as JSONObject
+        return o.getJSONObject("voce") to o.getString("domanda")
+    }
+
+    private fun encoded(b: ByteArray) = java.util.Base64.getEncoder().encodeToString(b)
+
     private fun items(a: Any) = (a as JSONArray).let { l -> List(l.length()) { l.getJSONObject(it) } }
 }
 

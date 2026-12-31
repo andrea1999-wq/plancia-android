@@ -72,12 +72,16 @@ const port = async p => {
       ],
       { stdio: ['ignore', 'inherit', 'ignore'] },
     )
-    execFileSync('ssh-keygen', ['-q', '-t', 'ed25519', '-N', '', '-f', T + '/id'])
+    for (const f of ['id', 'ca', 'idc'])
+      execFileSync('ssh-keygen', ['-q', '-t', 'ed25519', '-N', '', '-f', `${T}/${f}`])
+    // This key opens only with its certificate.
+    execFileSync('ssh-keygen', ['-q', '-s', T + '/ca', '-I', 'io', '-n', os.userInfo().username, T + '/idc.pub'])
     for (const p of [22942, 22944]) {
       execFileSync('ssh-keygen', ['-q', '-t', 'ed25519', '-N', '', '-f', T + '/host' + p])
+      execFileSync('ssh-keygen', ['-q', '-s', T + '/ca', '-I', 'srv', '-h', '-n', '127.0.0.1', `${T}/host${p}.pub`])
       fs.writeFileSync(
         `${T}/sshd${p}`,
-        `Port ${p}\nListenAddress 127.0.0.1\nHostKey ${T}/host${p}\nAuthorizedKeysFile ${T}/id.pub\nPasswordAuthentication no\nUsePAM no\nPidFile none\nStrictModes no\nSubsystem sftp internal-sftp\nAllowTcpForwarding yes\nMaxStartups 50\n${p === 22944 ? 'KexAlgorithms sntrup761x25519-sha512@openssh.com\n' : ''}`,
+        `Port ${p}\nListenAddress 127.0.0.1\nHostKey ${T}/host${p}\nHostCertificate ${T}/host${p}-cert.pub\nTrustedUserCAKeys ${T}/ca.pub\nAuthorizedKeysFile ${T}/id.pub\nPasswordAuthentication no\nUsePAM no\nPidFile none\nStrictModes no\nSubsystem sftp internal-sftp\nAllowTcpForwarding yes\nMaxStartups 50\n${p === 22944 ? 'KexAlgorithms sntrup761x25519-sha512@openssh.com\n' : ''}`,
       )
       run('/usr/sbin/sshd', ['-D', '-e', '-f', `${T}/sshd${p}`])
       await port(p)

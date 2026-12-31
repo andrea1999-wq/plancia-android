@@ -258,6 +258,8 @@ if (existsSync('/usr/sbin/sshd')) {
   children.push(spawn('/usr/sbin/sshd', ['-D', '-f', join(dir, 'sshd')], { stdio: 'ignore' }))
   await new Promise(r => setTimeout(r, 400))
 }
+if (existsSync('/usr/sbin/sshd') && process.argv.at(-1).endsWith('.CertTest'))
+  ports.certs = await (await import('./certs.mjs')).default(dir, free, children)
 const T = process.env.PLANCIA_TIGERVNC
 if (T) {
   // The same page on every server: letters, gradients and flat tints. The three squares at the top turn green with the

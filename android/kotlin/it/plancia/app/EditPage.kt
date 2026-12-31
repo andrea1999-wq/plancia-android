@@ -1,5 +1,6 @@
 package it.plancia.app
 
+import android.content.Intent
 import android.net.Uri
 import android.view.*
 import android.widget.*
@@ -167,6 +168,7 @@ class EditPage(m: MainActivity, before: JSONObject?) : Page(m) {
                         put("keyId", it)
                     }
                 )
+            if (f.s("auth") == "key") a.item(f.o("keyId"))?.let { up(certificate(it)) }
         }
         if (e("ftp"))
             up(
@@ -291,6 +293,65 @@ class EditPage(m: MainActivity, before: JSONObject?) : Page(m) {
             )
         scroller.post { scroller.scrollTo(0, y) }
     }
+
+    /** The user's certificate, next to the key. It belongs to the key and not to this session: it is saved at once. */
+    private fun certificate(k: JSONObject): View {
+        val text = k.o("certificate")
+        val c = text?.let { runCatching { Motore.certificate(it, null, k.name) }.getOrNull() }
+        fun change(x: String?) =
+            // Again from the vault: it may have changed while the file was being chosen.
+            JSONObject((a.item(k.id) ?: k).toString()).let { n ->
+                if (x == null) n.remove("certificate") else n.put("certificate", x)
+                a.put(n) { e ->
+                    m.runOnUiThread {
+                        if (e != null) return@runOnUiThread showError(e)
+                        error.visibility = View.GONE
+                        render()
+                    }
+                }
+            }
+        val row =
+            v.row(
+                v.label(
+                        T.r(if (text == null) "Nessuno" else "Copia nell'archivio"),
+                        16,
+                        if (text == null) Colors.MUTED else Colors.TEXT,
+                    )
+                    .apply { layoutParams = v.fillRest() },
+                v.button(T.r("Scegli…")) { chooseCertificate(k, ::change) },
+                spacing = 10,
+            )
+        if (text != null) row.addView(v.button(T.r("Togli")) { change(null) })
+        val says =
+            when {
+                c == null -> null
+                c.why != null -> c.why
+                c.end.isEmpty() -> T.r("Vale per: {0}", c.names)
+                else -> T.r("Vale fino al {0}, per: {1}", c.end, c.names)
+            }
+        return v.labelled(
+                T.r("Certificato (facoltativo)"),
+                row,
+                T.r(
+                    "Il file -cert.pub firmato dalla tua CA. Plancia ne tiene una copia nell'archivio: quando scade, scegli quello nuovo."
+                ),
+            )
+            .apply { if (says != null) addView(v.label(says, 13, if (c?.why != null) Colors.BAD else Colors.TEXT), 2) }
+    }
+
+    private fun chooseCertificate(k: JSONObject, then: (String) -> Unit) =
+        m.startSystem(Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("*/*")) { d ->
+            val u = d?.data ?: return@startSystem
+            m.work(
+                {
+                    // A file that is too long isn't one: the engine says so.
+                    val text = readAll(m.contentResolver.openInputStream(u)).takeIf { it.length <= 65536 } ?: ""
+                    Motore.certificate(text, Ssh.publicKey(k.s("privateKey"), k.o("passphrase")), k.name).text
+                },
+                { showError(it.message ?: "") },
+                then,
+            )
+        }
 
     private fun showError(s: String) {
         error.text = s
