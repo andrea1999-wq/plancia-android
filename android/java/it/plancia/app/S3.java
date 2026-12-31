@@ -101,7 +101,7 @@ public final class S3 extends Files {
         }
     }
 
-    private static String line(InputStream in) throws IOException {
+    static String line(InputStream in) throws IOException {
         StringBuilder o = new StringBuilder();
         for (int c; (c = in.read()) != '\n'; ) {
             if (c < 0) throw lost();
@@ -115,7 +115,7 @@ public final class S3 extends Files {
      * The answer's body: declared length, in chunks, or until the close. If it ends early it is an error, not a short
      * file.
      */
-    private static InputStream body(final InputStream in, final long size, final boolean parts) {
+    static InputStream body(final InputStream in, final long size, final boolean parts) {
         return new InputStream() {
             long left = parts ? 0 : size;
             boolean first = true, end = !parts && size == 0;

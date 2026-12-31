@@ -19,9 +19,9 @@ final class Tls {
     private boolean end;
 
     /** Accepts any certificate: the identity is checked afterwards, with the fingerprint. */
-    static SSLContext any() {
+    static SSLContext any(String protocol) {
         try {
-            SSLContext c = SSLContext.getInstance("TLSv1.2");
+            SSLContext c = SSLContext.getInstance(protocol);
             c.init(
                     null,
                     new TrustManager[] {
@@ -54,19 +54,43 @@ final class Tls {
         }
     }
 
+    /** Accepts only what comes from this root certificate. The name still has to be checked: `named`. */
+    static SSLContext only(byte[] root) throws IOException {
+        try {
+            KeyStore k = KeyStore.getInstance(KeyStore.getDefaultType());
+            k.load(null);
+            k.setCertificateEntry(
+                    "ca",
+                    java.security.cert.CertificateFactory.getInstance("X.509")
+                            .generateCertificate(new ByteArrayInputStream(root)));
+            TrustManagerFactory f =
+                    TrustManagerFactory.getInstance(TrustManagerFactory.getDefaultAlgorithm());
+            f.init(k);
+            SSLContext c = SSLContext.getInstance("TLS");
+            c.init(null, f.getTrustManagers(), new SecureRandom());
+            return c;
+        } catch (GeneralSecurityException x) {
+            throw new IOException(x);
+        }
+    }
+
     /** `ctx` null = a certificate that is valid and issued to that name, as in a browser. */
     Tls(Way.Duct d, SSLContext ctx, String host, int port, String... versions) throws IOException {
+        this(d, ctx, ctx == null, host, port, versions);
+    }
+
+    Tls(Way.Duct d, SSLContext ctx, boolean named, String host, int port, String... versions)
+            throws IOException {
         this.d = d;
-        boolean strict = ctx == null;
         try {
-            if (strict) ctx = SSLContext.getDefault();
+            if (ctx == null) ctx = SSLContext.getDefault();
         } catch (NoSuchAlgorithmException x) {
             throw new IOException(x);
         }
         e = ctx.createSSLEngine(host, port);
         e.setUseClientMode(true);
         if (versions.length > 0) e.setEnabledProtocols(versions);
-        if (strict) {
+        if (named) {
             SSLParameters p = e.getSSLParameters();
             p.setEndpointIdentificationAlgorithm("HTTPS");
             e.setSSLParameters(p);

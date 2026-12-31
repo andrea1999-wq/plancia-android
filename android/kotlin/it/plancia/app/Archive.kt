@@ -70,6 +70,8 @@ class Archive(
 
     /** The fingerprint is asked for by itself once per lock, and never after a lock the user wanted. */
     @Volatile var mayOffer = true
+    /** What else has to be forgotten with the lock. */
+    @Volatile var onLock: () -> Unit = {}
     @Volatile private var items: List<JSONObject> = emptyList()
     @Volatile private var key: VaultKey? = null
     @Volatile private var text: String? = null
@@ -219,6 +221,7 @@ class Archive(
             items = emptyList()
             state = State.LOCKED
         }
+        onLock()
         checkFingerprint()
         onChange()
     }

@@ -89,9 +89,15 @@ object Identity {
 
 /**
  * Everything needed to reach a server: SSH bridges from the first to be reached, known identities and VPN. For SSH the
- * last of the bridges is the server itself.
+ * last of the bridges is the server itself. `stepCa` = the keys that take their certificates from a step-ca.
  */
-class ServerPath(val known: Map<String, String>, val vpn: Vpn.Profile?, val hops: List<Ssh.Hop>, val items: Items) {
+class ServerPath(
+    val known: Map<String, String>,
+    val vpn: Vpn.Profile?,
+    val hops: List<Ssh.Hop>,
+    val items: Items,
+    val stepCa: Map<String, JSONObject> = emptyMap(),
+) {
     companion object {
         /**
          * What the Java part calls a server when it asks about its identity. For SSH there is the session too: a bridge
@@ -110,7 +116,7 @@ class ServerPath(val known: Map<String, String>, val vpn: Vpn.Profile?, val hops
             return s
         }
 
-        fun to(a: Archive, s: JSONObject): ServerPath {
+        private fun chain(a: Archive, s: JSONObject): ArrayDeque<JSONObject> {
             val l = ArrayDeque(listOf(s))
             while (l.first().s("jumpId").isNotEmpty()) {
                 val j = a.item(l.first().s("jumpId"))
@@ -119,42 +125,46 @@ class ServerPath(val known: Map<String, String>, val vpn: Vpn.Profile?, val hops
                     throw Exception(T.r("I server ponte formano un giro infinito"))
                 l.addFirst(j)
             }
-            val vpnId = l.first().s("vpnId").ifEmpty { s.s("vpnId") }
+            return l
+        }
+
+        fun to(a: Archive, s: JSONObject): ServerPath {
+            val l = chain(a, s)
             val known = HashMap<String, String>()
             for (h in l) Identity.known(a, h)?.let { known[labelOf(h)] = it }
+            val vpn = vpn(a, l.first(), s)
             if (!s.ssh) l.removeLast()
-            val vpn =
-                if (vpnId.isEmpty()) null
-                else {
-                    val v =
-                        a.item(vpnId) ?: throw Exception(T.r("La VPN scelta non esiste più: modificala nella sessione"))
-                    Vpn.Profile().apply {
-                        id = v.id
-                        name = v.name
-                        always = v.optBoolean("always")
-                        user = v.s("user")
-                        password = v.s("password")
-                        wireguard = v.kind == "wireguard"
-                        headscale = v.kind == "headscale"
-                        if (headscale)
-                            conf =
-                                Motore.headscale(
-                                    v.s("server"),
-                                    v.s("config"),
-                                    v.s("password"),
-                                    android.os.Build.MODEL ?: "",
-                                )
-                        else if (wireguard) {
-                            val (c, d) = Motore.wireguard(v.s("config"))
-                            conf = c
-                            dns = d
-                        }
-                        // Cleaned at every start, not only when it is added: it can come from a shared vault.
-                        else conf = Motore.openvpn(v.s("config"))
-                        if (headscale) own = java.util.function.Predicate { Motore.sameSite(v.s("server"), it) }
-                    }
+            val hops = l.map { hop(a, it) }
+            val stepCa = l.filterIndexed { i, _ -> hops[i].stepCa }.associate { labelOf(it) to a.item(it.o("keyId"))!! }
+            return ServerPath(known, vpn, hops, Then(a), stepCa)
+        }
+
+        /** The VPN of a connection: that of the first bridge or, if it has none, its own. */
+        fun vpn(a: Archive, s: JSONObject) = vpn(a, chain(a, s).first(), s)
+
+        private fun vpn(a: Archive, first: JSONObject, s: JSONObject): Vpn.Profile? {
+            val vpnId = first.s("vpnId").ifEmpty { s.s("vpnId") }
+            if (vpnId.isEmpty()) return null
+            val v = a.item(vpnId) ?: throw Exception(T.r("La VPN scelta non esiste più: modificala nella sessione"))
+            return Vpn.Profile().apply {
+                id = v.id
+                name = v.name
+                always = v.optBoolean("always")
+                user = v.s("user")
+                password = v.s("password")
+                wireguard = v.kind == "wireguard"
+                headscale = v.kind == "headscale"
+                if (headscale)
+                    conf = Motore.headscale(v.s("server"), v.s("config"), v.s("password"), android.os.Build.MODEL ?: "")
+                else if (wireguard) {
+                    val (c, d) = Motore.wireguard(v.s("config"))
+                    conf = c
+                    dns = d
                 }
-            return ServerPath(known, vpn, l.map { hop(a, it) }, Then(a))
+                // Cleaned at every start, not only when it is added: it can come from a shared vault.
+                else conf = Motore.openvpn(v.s("config"))
+                if (headscale) own = java.util.function.Predicate { Motore.sameSite(v.s("server"), it) }
+            }
         }
 
         private fun hop(a: Archive, h: JSONObject): Ssh.Hop {
@@ -180,7 +190,8 @@ class ServerPath(val known: Map<String, String>, val vpn: Vpn.Profile?, val hops
                 password = h.o("password")
                 key = keyItem
                 passphrase = k?.o("passphrase")
-                certificate = k?.o("certificate")
+                stepCa = k?.optJSONObject("stepCa") != null
+                certificate = if (stepCa) null else k?.o("certificate")
                 keyName = k?.name
             }
         }

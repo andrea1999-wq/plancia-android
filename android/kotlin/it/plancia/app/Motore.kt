@@ -18,6 +18,8 @@ object Motore {
 
     @JvmStatic external fun deriveKey(password: ByteArray, kdf: ByteArray): ByteArray
 
+    @JvmStatic external fun openProvisioner(password: ByteArray, jwe: ByteArray): ByteArray
+
     @JvmStatic external fun create(columns: Int, rows: Int): Long
 
     @JvmStatic external fun close(h: Long)
@@ -53,7 +55,7 @@ object Motore {
     /** A question in JSON. Expected errors become exceptions with a text ready to be shown. */
     private fun perform(what: String, vararg v: Pair<String, Any?>) = perform(null, what, *v)
 
-    private fun perform(u: VaultKey?, what: String, vararg v: Pair<String, Any?>): Any {
+    private fun perform(u: Secret?, what: String, vararg v: Pair<String, Any?>): Any {
         val q = JSONObject().put("cosa", what)
         for ((k, x) in v) q.put(k, x)
         val d = q.toString().toByteArray()
@@ -94,15 +96,24 @@ object Motore {
     fun newKdf() = perform("kdfNuovo") as JSONObject
 
     /** Whoever calls erases the password (UTF-8). */
-    fun derive(password: ByteArray, kdf: JSONObject): VaultKey {
-        val r = deriveKey(password, kdf.toString().toByteArray())
+    fun derive(password: ByteArray, kdf: JSONObject) =
+        opened(deriveKey(password, kdf.toString().toByteArray())) { VaultKey(it, kdf) }
+
+    private fun <R> opened(r: ByteArray, use: (ByteArray) -> R): R {
         try {
             if (r[0].toInt() != 0) throw error(JSONObject(String(r, 1, r.size - 1, Charsets.UTF_8)))
-            return VaultKey(r.copyOfRange(1, r.size), kdf)
+            return use(r.copyOfRange(1, r.size))
         } finally {
             r.fill(0)
         }
     }
+
+    /** The key of a step-ca provisioner. Whoever calls erases the password (UTF-8). */
+    fun openProvisioner(password: ByteArray, jwe: String) =
+        opened(openProvisioner(password, jwe.toByteArray()), ::Secret)
+
+    /** Everything about a step-ca: the questions are in `step_ca` of engine/android/src/questions.rs. */
+    fun stepCa(what: String, vararg v: Pair<String, Any?>, key: Secret? = null) = perform(key, "stepca:$what", *v)
 
     fun open(file: String, u: VaultKey) = items(perform(u, "apri", "file" to file, "kdf" to u.kdf))
 
@@ -166,28 +177,35 @@ object Motore {
         return if (r == JSONObject.NULL) null else r as String
     }
 
-    /** A user's certificate (-cert.pub). `end` = "" if it never expires; `why` = why it can't be used now. */
+    /**
+     * A user's certificate (-cert.pub). `end` = "" if it never expires, `until` = the same in seconds since 1970; `why`
+     * = why it can't be used now.
+     */
     class UserCert(
         val type: String,
         val bytes: ByteArray,
         val text: String,
         val names: String,
         val end: String,
+        val until: Long,
         val why: String?,
-    )
-
-    /** `key` = the public key it must belong to, null if it can't be read. */
-    fun certificate(text: String, key: ByteArray?, name: String): UserCert {
-        val o = perform("certificato", "testo" to text, "chiave" to key?.let(::encoded), "nome" to name) as JSONObject
-        return UserCert(
+    ) {
+        constructor(
+            o: JSONObject
+        ) : this(
             o.getString("tipo"),
-            java.util.Base64.getDecoder().decode(o.getString("dati")),
+            decoded(o.getString("dati")),
             o.getString("testo"),
             o.getString("nomi"),
             o.getString("fino"),
+            o.getLong("scade"),
             o.o("perche"),
         )
     }
+
+    /** `key` = the public key it must belong to, null if it can't be read. */
+    fun certificate(text: String, key: ByteArray?, name: String) =
+        UserCert(perform("certificato", "testo" to text, "chiave" to key?.let(::encoded), "nome" to name) as JSONObject)
 
     /** A CA about to be saved: its fields, clean, and the question to ask. */
     fun hostCa(v: JSONObject): Pair<JSONObject, String> {
@@ -195,16 +213,18 @@ object Motore {
         return o.getJSONObject("voce") to o.getString("domanda")
     }
 
-    private fun encoded(b: ByteArray) = java.util.Base64.getEncoder().encodeToString(b)
+    fun encoded(b: ByteArray): String = java.util.Base64.getEncoder().encodeToString(b)
+
+    fun decoded(t: String): ByteArray = java.util.Base64.getDecoder().decode(t)
 
     private fun items(a: Any) = (a as JSONArray).let { l -> List(l.length()) { l.getJSONObject(it) } }
 }
 
-/**
- * The vault's key with the parameters it was born from. In bytes and not as text, so after the lock it is really
- * erased.
- */
-class VaultKey(private val bytes: ByteArray, val kdf: JSONObject) {
+/** The vault's key with the parameters it was born from. */
+class VaultKey(bytes: ByteArray, val kdf: JSONObject) : Secret(bytes)
+
+/** A key in bytes and not as text, so after the lock it is really erased. */
+open class Secret(private val bytes: ByteArray) {
     private var finished = false
 
     /**
@@ -223,6 +243,8 @@ class VaultKey(private val bytes: ByteArray, val kdf: JSONObject) {
             c.fill(0)
         }
     }
+
+    fun copy() = use { Secret(it.copyOf()) }
 
     fun wipe() =
         synchronized(this) {

@@ -1,5 +1,6 @@
 package it.plancia.app
 
+import java.util.function.BooleanSupplier
 import org.json.JSONObject
 
 /**
@@ -9,10 +10,11 @@ import org.json.JSONObject
 class ServerCerts(
     private val r: Connections,
     private val prompts: Prompts,
-    private val items: Items,
+    private val path: ServerPath,
     private val x: JSONObject,
     private val h: Ssh.Hop,
 ) : Ssh.Certs {
+    private val items = path.items
     private val cas = Motore.cas(items, x)
     private val label = "${x.host}:${x.port}"
     private val had = Identity.protection(items, x) == "ca"
@@ -77,17 +79,32 @@ class ServerCerts(
         odd(certificate, key) == null && Identity.twin(items, x, Ssh.fingerprint(key)) == null
 
     override fun own(key: ByteArray): Ssh.Cert? {
+        if (h.stepCa) return (given ?: r.stepCa.ready(stepCaKey, h.user))?.let(::shown)
         val text = h.certificate ?: return null
-        return Ssh.Cert().apply {
-            try {
-                val c = Motore.certificate(text, key, h.keyName)
-                type = c.type
-                blob = c.bytes
-                names = c.names
-                why = c.why
-            } catch (e: Exception) {
-                why = e.message
-            }
+        return try {
+            shown(Motore.certificate(text, key, h.keyName))
+        } catch (e: Exception) {
+            Ssh.Cert().apply { why = e.message }
         }
     }
+
+    private fun shown(c: Motore.UserCert) =
+        Ssh.Cert().apply {
+            type = c.type
+            blob = c.bytes
+            names = c.names
+            why = c.why
+        }
+
+    private val stepCaKey
+        get() = path.stepCa.getValue(h.label)
+
+    /** From the step-ca, for this connection: after a lock it isn't kept anywhere else. */
+    private var given: Motore.UserCert? = null
+
+    override fun issue(who: String, key: ByteArray, closed: BooleanSupplier) {
+        given = r.stepCa.certificate(prompts, path.vpn, stepCaKey, h.user, who, key) { closed.asBoolean }
+    }
+
+    override fun refused() = r.stepCa.forget(stepCaKey, h.user)
 }

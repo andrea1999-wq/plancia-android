@@ -260,6 +260,8 @@ if (existsSync('/usr/sbin/sshd')) {
 }
 if (existsSync('/usr/sbin/sshd') && process.argv.at(-1).endsWith('.CertTest'))
   ports.certs = await (await import('./certs.mjs')).default(dir, free, children)
+if (existsSync('/usr/sbin/sshd') && process.env.PLANCIA_STEPCA && process.argv.at(-1).endsWith('.StepCaTest'))
+  ports.stepCa = await (await import('./stepca.mjs')).default(dir, free, children, process.argv[2])
 const T = process.env.PLANCIA_TIGERVNC
 if (T) {
   // The same page on every server: letters, gradients and flat tints. The three squares at the top turn green with the

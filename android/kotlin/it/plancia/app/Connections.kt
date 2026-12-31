@@ -8,6 +8,7 @@ import org.json.JSONObject
  */
 class Connections(val m: MainActivity) {
     private val alive = HashSet<Any>()
+    val stepCa = StepCa(this)
 
     /** While one is alive, a service keeps the app running in the background too. */
     fun markAlive(x: Any) {
@@ -24,19 +25,25 @@ class Connections(val m: MainActivity) {
     }
 
     /**
-     * Shows a question and waits for the answer off the main thread. null = cancelled, or nobody answered in three
-     * minutes.
+     * Shows a question and waits for the answer off the main thread. null = cancelled, or nobody answered in these
+     * minutes, or it is no longer needed.
      */
-    fun waitForAnswer(perform: ((List<String>?) -> Unit) -> Question): List<String>? {
+    fun waitForAnswer(
+        minutes: Long = 3,
+        over: () -> Boolean = { false },
+        perform: ((List<String>?) -> Unit) -> Question,
+    ): List<String>? {
         val r = CompletableFuture<List<String>?>()
         val d = perform { r.complete(it) }
         m.runOnUiThread { m.ask(d) }
-        return try {
-            r.get(3, TimeUnit.MINUTES)
-        } catch (e: Exception) {
-            m.runOnUiThread { m.withdraw(d) }
-            null
+        val end = System.nanoTime() + TimeUnit.MINUTES.toNanos(minutes)
+        while (System.nanoTime() < end && !over()) try {
+            return r.get(200, TimeUnit.MILLISECONDS)
+        } catch (e: TimeoutException) {
+            /* not yet */
         }
+        m.runOnUiThread { m.withdraw(d) }
+        return null
     }
 
     /**
@@ -90,10 +97,11 @@ class Connections(val m: MainActivity) {
         return on
     }
 
-    private fun write(o: JSONObject) = m.runOnUiThread {
-        if (m.archive.state == Archive.State.UNLOCKED)
-            m.archive.put(o.put("updatedAt", 0)) { e -> if (e != null) m.tell(e) }
-    }
+    private fun write(o: JSONObject) =
+        m.runOnUiThread {
+            if (m.archive.state == Archive.State.UNLOCKED)
+                m.archive.put(o.put("updatedAt", 0)) { e -> if (e != null) m.tell(e) }
+        }
 
     fun remember(s: JSONObject, now: String) =
         write(JSONObject().put("id", Identity.keyOf(s)).put("type", "hostkey").put("fingerprint", now))
@@ -226,8 +234,8 @@ open class Prompts(
     }
 
     override fun certs(h: Ssh.Hop) =
-        if (h.certificate == null && path.items.allOf("hostca").isEmpty()) null
-        else ServerCerts(r, this, path.items, who(h.label), h)
+        if (h.certificate == null && !h.stepCa && path.items.allOf("hostca").isEmpty()) null
+        else ServerCerts(r, this, path, who(h.label), h)
 
     override fun renewed(label: String, now: String) = r.remember(who(label), now)
 

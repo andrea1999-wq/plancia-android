@@ -4,6 +4,7 @@
 # PLANCIA_FOTO=folder: leaves the pictures of the screens there.
 # PLANCIA_RDP=address:port of a test RDP server: connection, and pause when the app is behind (something must move on
 # the server).
+# PLANCIA_STEPCA=folder with step-ca, step and dex: certificates from a real CA, see stepca.mjs.
 # First: node scripts/strumenti.mjs android prove, npm ci, and cargo build --release in engine/android.
 set -euo pipefail
 cd "$(dirname "$0")/../.."

@@ -17,6 +17,9 @@ public final class Ssh implements Shell {
         /** The user's certificate for `key`, as it is in the vault, and the key's name. */
         public String certificate, keyName;
 
+        /** The certificate comes from a step-ca: `key` alone opens nothing. */
+        public boolean stepCa;
+
         public int port;
         public boolean legacy;
 
@@ -95,6 +98,16 @@ public final class Ssh implements Shell {
 
         /** The user's certificate for this public key, or null. */
         Cert own(byte[] key);
+
+        /**
+         * Gets one from the key's step-ca, for as long as the questions take: afterwards `own` has it. `who` = the session,
+         * to show in the questions.
+         */
+        default void issue(String who, byte[] key, java.util.function.BooleanSupplier closed)
+                throws IOException {}
+
+        /** The server doesn't want it: the next connection gets another one. */
+        default void refused() {}
     }
 
     /** Experimental post-quantum methods, from the advanced settings. The established ones are always on. */
@@ -593,12 +606,17 @@ public final class Ssh implements Shell {
         }
 
         public String getAlgName() {
-            if (cert == null) info.signed = false;
-            return cert == null ? k.getKeyTypeString() : cert.type;
+            if (cert != null) return cert.type;
+            info.signed = false;
+            // No server knows the plain key, and a password asked now could get the provisioner's.
+            if (info.h.stepCa && info.shown) throw new Stop("Auth fail");
+            return k.getKeyTypeString();
         }
 
         public byte[] getPublicKeyBlob() {
-            return cert == null ? k.getPublicKeyBlob() : cert.blob;
+            if (cert == null) return info.h.stepCa ? null : k.getPublicKeyBlob();
+            info.shown = true;
+            return cert.blob;
         }
 
         public byte[] getSignature(byte[] data) {
@@ -621,6 +639,20 @@ public final class Ssh implements Shell {
 
         public void clear() {}
     }
+
+    /** Leaves JSch from inside, before anything more is sent. JSch tells the server what `toString` says. */
+    private static final class Stop extends RuntimeException {
+        Stop(String m) {
+            super(m, null, false, false);
+        }
+
+        @Override
+        public String toString() {
+            return "";
+        }
+    }
+
+    private static final String NEEDED = "certificate";
 
     /**
      * Normally no SHA-1. With "legacy" the outdated methods come last: they are used only if the device knows nothing
@@ -700,20 +732,28 @@ public final class Ssh implements Shell {
                 if (!k.decrypt(pass)) throw new JSchException("Incorrect passphrase provided.");
             }
         }
-        final String[] odd = {null};
+        final String[] odd = {null}, yes = {null};
+        boolean certs = c != null && c.asks();
         try {
-            if (c != null && c.asks())
+            while (true) {
                 try {
-                    return attempt(h, route, label, target, who, c, k, pass, true, odd);
+                    return attempt(h, route, label, target, who, c, k, pass, certs, odd, yes);
                 } catch (Exception e) {
-                    if (closed || odd[0] == null) throw e;
+                    if (closed) throw e;
+                    // The server is there and it is the right one: only now is it worth asking for a
+                    // password, and with the connection closed, because servers don't wait long for a
+                    // sign-in.
+                    if (e instanceof Stop && NEEDED.equals(e.getMessage()))
+                        c.issue(who, k.getPublicKeyBlob(), () -> closed);
                     // A certificate that isn't valid: once more without asking for one, so that the
                     // server shows the same key as always.
-                    synchronized (this) {
-                        sessions.remove(sessions.size() - 1);
-                    }
+                    else if (certs && odd[0] != null) certs = false;
+                    else throw e;
                 }
-            return attempt(h, route, label, target, who, c, k, pass, false, odd);
+                synchronized (this) {
+                    sessions.remove(sessions.size() - 1);
+                }
+            }
         } finally {
             if (k != null) k.dispose();
         }
@@ -729,11 +769,13 @@ public final class Ssh implements Shell {
             final KeyPair k,
             byte[] pass,
             boolean certs,
-            final String[] odd)
+            final String[] odd,
+            final String[] yes)
             throws Exception {
         final JSch j = new JSch();
         final Info info = new Info(h, target, who);
-        if (k != null && h.certificate == null)
+        final boolean own = k != null && (h.certificate != null || h.stepCa);
+        if (k != null && !own)
             j.addIdentity(h.name, h.key.getBytes(StandardCharsets.UTF_8), null, pass);
         Proxy road =
                 route != null
@@ -753,7 +795,9 @@ public final class Ssh implements Shell {
                         seen[0] = true;
                         String now = fingerprint(key), known = ui.known(label);
                         boolean ok;
-                        if (tap != null && tap.cert != null) {
+                        // Already accepted a moment ago, before getting the user's certificate.
+                        if (now.equals(yes[0])) ok = true;
+                        else if (tap != null && tap.cert != null) {
                             odd[0] = c.odd(tap.cert, key);
                             ok = odd[0] == null && c.vouched(known, now);
                         } else
@@ -764,7 +808,8 @@ public final class Ssh implements Shell {
                                                     : c.trust(known, now, odd[0]));
                         // Only now: the certificate may have expired while the VPN started or a
                         // question waited.
-                        if (ok && k != null && h.certificate != null) info.identify(j, c, k);
+                        if (ok) yes[0] = now;
+                        if (ok && own) info.identify(j, c, k);
                         return ok ? OK : NOT_INCLUDED;
                     }
                 });
@@ -781,7 +826,8 @@ public final class Ssh implements Shell {
                         : "password,keyboard-interactive");
         s.setConfig("MaxAuthTries", "4");
         old(s, h.legacy, certs);
-        if (h.password != null) s.setPassword(h.password);
+        // With a step-ca only after the certificate: see `Info`.
+        if (h.password != null && !h.stepCa) s.setPassword(h.password);
         s.setUserInfo(info);
         s.setServerAliveInterval(20000);
         s.setServerAliveCountMax(4);
@@ -804,8 +850,10 @@ public final class Ssh implements Shell {
                                         : T.r(
                                                 "{0} si presenta solo con un certificato: aggiungi la sua CA nelle impostazioni, in \"CA dei server\"",
                                                 at));
-            if (!closed && !cancelled && info.why() != null && refused(words(e)))
+            if (!closed && !cancelled && info.why() != null && refused(words(e))) {
+                if (h.stepCa) c.refused();
                 throw new Way.Trouble(T.r("Accesso rifiutato da {0}. {1}", at, info.why()));
+            }
             throw e;
         }
         return s;
@@ -846,6 +894,9 @@ public final class Ssh implements Shell {
 
         volatile boolean signed;
 
+        /** Has the server been asked whether it accepts it? */
+        volatile boolean shown;
+
         Info(Hop h, String target, String who) {
             this.h = h;
             this.target = target;
@@ -855,6 +906,7 @@ public final class Ssh implements Shell {
         /** The key's certificate first, then the key alone. */
         void identify(JSch j, Certs c, KeyPair k) {
             given = c.own(k.getPublicKeyBlob());
+            if (given == null && h.stepCa) throw new Stop(NEEDED);
             try {
                 if (given != null && given.why == null)
                     j.addIdentity(new Own(k, given, this), null);
@@ -876,7 +928,18 @@ public final class Ssh implements Shell {
         }
 
         String who() {
-            return why() == null ? who : why() + "\n\n" + who;
+            if (why() != null) return why() + "\n\n" + who;
+            return !h.stepCa
+                    ? who
+                    : who
+                            + "\n\n"
+                            + T.r(
+                                    "Il certificato non basta: il server chiede altro. Non scrivere qui la password del provisioner.");
+        }
+
+        /** Without the certificate a step-ca session has nothing else to offer. */
+        void afterTheCertificate() {
+            if (h.stepCa && !signed) throw new Stop("Auth fail");
         }
 
         public String getPassphrase() {
@@ -888,6 +951,12 @@ public final class Ssh implements Shell {
         }
 
         public boolean promptPassword(String m) {
+            afterTheCertificate();
+            if (h.stepCa && h.password != null && !savedUsed) {
+                savedUsed = true;
+                typed = h.password;
+                return true;
+            }
             String[] a =
                     cancelled
                             ? null
@@ -916,6 +985,7 @@ public final class Ssh implements Shell {
 
         public String[] promptKeyboardInteractive(
                 String d, String name, String text, String[] prompt, boolean[] echo) {
+            afterTheCertificate();
             if (prompt.length == 0) return new String[0];
             if (prompt.length == 1
                     && h.password != null

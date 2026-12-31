@@ -73,6 +73,7 @@ class MainActivity : Activity() {
         fingerprints = FingerprintSensor(this)
         applyLanguage()
         archive = Archive(disk, fingerprints, queue) { refresh() }
+        archive.onLock = connections.stepCa::forgetAll
         Update.say = java.util.function.Consumer { runOnUiThread { tell(it) } }
         below = FrameLayout(this)
         above = FrameLayout(this)
@@ -179,7 +180,9 @@ class MainActivity : Activity() {
                 showUnlock()
             }
             // What was being edited disappears with the lock; the open connections don't.
-            stack.removeAll { it is EditPage || it is SettingsPage || it is HostCaPage || it is HostCaEditPage }
+            stack.removeAll {
+                it is EditPage || it is StepCaPage || it is SettingsPage || it is HostCaPage || it is HostCaEditPage
+            }
             showQuestion()
             lockPage!!.refresh()
             return
@@ -568,6 +571,7 @@ class MainActivity : Activity() {
         ui.removeCallbacksAndMessages(null)
         for (x in openSessions) x.close()
         questions.toList().forEach { it.outcome(null) }
+        connections.stepCa.forgetAll()
         Vpn.stopAll()
         KeepAlive.set(applicationContext, 0)
         queue.shutdown()

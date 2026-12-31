@@ -37,7 +37,7 @@ public final class Ftp extends Files {
         this.user = user;
         this.password = password;
         implicit = mode.equals("implicit");
-        tls = mode.equals("none") ? null : Tls.any();
+        tls = mode.equals("none") ? null : Tls.any("TLSv1.2");
         try {
             // First it checks whether the server can encrypt and who it is, only then is the password sent.
             if (tls != null) {
@@ -205,7 +205,7 @@ public final class Ftp extends Files {
 
     private void hello() throws IOException {
         // New session storage at every connection: Android would offer the oldest one, which is no longer valid here.
-        if (tls != null) tls = Tls.any();
+        if (tls != null) tls = Tls.any("TLSv1.2");
         Way.Duct d = way.dial(host, port, null);
         d.patience(90000);
         if (implicit) {

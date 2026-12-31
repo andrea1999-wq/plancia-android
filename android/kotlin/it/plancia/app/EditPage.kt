@@ -27,6 +27,7 @@ class EditPage(m: MainActivity, before: JSONObject?) : Page(m) {
                 .put("auth", "password")
     private var port = f.s("port")
     private var password: String? = null
+    private var more = stepCa() != null
     private val form = v.column(spacing = 14)
     private val scroller = v.form(form)
     private val error = v.label("", 16, Colors.BAD).apply { visibility = View.GONE }
@@ -67,7 +68,7 @@ class EditPage(m: MainActivity, before: JSONObject?) : Page(m) {
         now: String,
         note: String? = null,
         change: (String) -> Unit,
-    ): View {
+    ): LinearLayout {
         val i = items.indexOfFirst { it.first == now }
         return v.labelled(
             name,
@@ -168,7 +169,7 @@ class EditPage(m: MainActivity, before: JSONObject?) : Page(m) {
                         put("keyId", it)
                     }
                 )
-            if (f.s("auth") == "key") a.item(f.o("keyId"))?.let { up(certificate(it)) }
+            if (f.s("auth") == "key" && stepCa() == null) a.item(f.o("keyId"))?.let { up(certificate(it)) }
         }
         if (e("ftp"))
             up(
@@ -197,7 +198,8 @@ class EditPage(m: MainActivity, before: JSONObject?) : Page(m) {
             up(textField("region", T.r("Regione (facoltativa)"), "eu-central-1"))
             up(textField("bucket", T.r("Bucket (facoltativo)"), T.r("Vuoto = li mostra tutti")))
         }
-        if (!isWeb && !pc)
+        // With a step-ca the certificate is enough: only a password already there can be changed.
+        if (!isWeb && !pc && (!ssh || stepCa() == null || f.s("password").isNotEmpty() || !password.isNullOrEmpty()))
             up(
                 v.labelled(
                     if (e("s3")) T.r("Chiave segreta") else T.r("Password"),
@@ -217,9 +219,7 @@ class EditPage(m: MainActivity, before: JSONObject?) : Page(m) {
                 choice(
                     "VPN",
                     listOf("" to if (vpn.isEmpty()) T.r("Nessuna (si importano dal PC)") else T.r("Nessuna")) +
-                        vpn.map {
-                            it.id to "${it.name} (${vpnKind(it.kind)})"
-                        },
+                        vpn.map { it.id to "${it.name} (${vpnKind(it.kind)})" },
                     f.s("vpnId"),
                     if (f.s("vpnId").isEmpty()) null
                     else if (ssh || e("rdp")) T.r("Plancia l'accende solo se serve e la spegne da sola")
@@ -282,6 +282,16 @@ class EditPage(m: MainActivity, before: JSONObject?) : Page(m) {
                     Colors.MUTED,
                 )
             )
+        if (ssh) {
+            if (more) up(stepCaChoice())
+            else
+                up(
+                    v.button(T.r("Altre opzioni")) {
+                        more = true
+                        render()
+                    }
+                )
+        }
         if (!isNew)
             up(
                 v.button(T.r("Elimina sessione"), Widgets.Kind.RED_TEXT) {
@@ -292,6 +302,41 @@ class EditPage(m: MainActivity, before: JSONObject?) : Page(m) {
                 }
             )
         scroller.post { scroller.scrollTo(0, y) }
+    }
+
+    /** The key of this session, if it takes its certificates from a step-ca. */
+    private fun stepCa() =
+        if (f.s("auth") != "key") null else a.item(f.o("keyId"))?.takeIf { it.optJSONObject("stepCa") != null }
+
+    private fun stepCaChoice(): View {
+        val now = stepCa()
+        fun use(id: String?) {
+            f.put("auth", if (id == null) "password" else "key")
+            put("keyId", id)
+        }
+        return choice(
+                T.r("Certificato da step-ca"),
+                listOf("" to T.r("No")) +
+                    a.allOf("key").mapNotNull { k ->
+                        k.optJSONObject("stepCa")?.let { k.id to "${k.name} · ${it.s("url").removePrefix("https://")}" }
+                    },
+                now?.id ?: "",
+                T.r("Plancia chiede alla tua CA un certificato di breve durata ogni volta che serve."),
+            ) {
+                use(it.ifEmpty { null })
+            }
+            .apply {
+                val change =
+                    v.button(T.r(if (now == null) "Configura…" else "Modifica")) {
+                        m.go(
+                            StepCaPage(m, now, f) {
+                                use(it)
+                                render()
+                            }
+                        )
+                    }
+                addView(change, v.wide())
+            }
     }
 
     /** The user's certificate, next to the key. It belongs to the key and not to this session: it is saved at once. */
