@@ -66,7 +66,17 @@ The first build creates a signing key in `android/firma/`, which git ignores: ke
 
 Tests, without a phone: `npm ci && node scripts/strumenti.mjs prove && (cd engine/android && cargo build --release) && android/tests/test.sh`
 
-Code comments and script messages are in Italian.
+Where things are:
+
+| Folder | What it holds |
+|---|---|
+| `android/kotlin/it/plancia/app/` | the app, one screen or one subject per file |
+| `android/java/it/plancia/app/` | the network: SSH, FTP, S3, Telnet, RDP, VPN |
+| `android/vpn/`, `headscale/` | the VPN engines |
+| `android/tests/` | tests, without a phone or in an emulator |
+| `engine/` | the vault and the rules shared with the PC: [plancia-api](https://github.com/andrea1999-wq/plancia-api); `engine/android` is the bridge to the app |
+
+Names and comments in the code are in English; script messages are in Italian.
 
 ## License
 
@@ -142,6 +152,18 @@ node scripts/android.mjs                  # uscita/Plancia-….apk, senza Gradle
 La prima compilazione crea una chiave di firma in `android/firma/`, che git ignora: tienila al sicuro, senza gli aggiornamenti non si installano sopra la versione vecchia. Gli aggiornamenti arrivano dalla pagina scritta in `android/channel.json`: metti la tua con la tua chiave pubblica, o lascia vuoto `indirizzo` per non averne.
 
 Prove, senza telefono: `npm ci && node scripts/strumenti.mjs prove && (cd engine/android && cargo build --release) && android/tests/test.sh`
+
+Dove si trova che cosa:
+
+| Cartella | Che cosa contiene |
+|---|---|
+| `android/kotlin/it/plancia/app/` | l'app, una schermata o un argomento per file |
+| `android/java/it/plancia/app/` | la rete: SSH, FTP, S3, Telnet, RDP, VPN |
+| `android/vpn/`, `headscale/` | i motori delle VPN |
+| `android/tests/` | le prove, senza telefono o in un emulatore |
+| `engine/` | l'archivio e le regole in comune con il PC: [plancia-api](https://github.com/andrea1999-wq/plancia-api); `engine/android` è il ponte verso l'app |
+
+Nel codice nomi e commenti sono in inglese; i messaggi degli script sono in italiano.
 
 ## Licenza
 

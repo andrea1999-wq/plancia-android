@@ -5,7 +5,7 @@ import (
 	"testing"
 )
 
-// Il filtro vale da solo: passa solo quello che è nell'elenco, comunque sia scritto.
+// The filter stands on its own: only what is in the list gets through, however it is written.
 func TestTrim(t *testing.T) {
 	for _, l := range []string{"up /x", "--up /x", `"up" /x`, `u\p /x`, "tls-export-cert /x", "up-delay", "tmp-dir /x", "echo x", "external-ui x", "plugin /x", "script-security 3", "setenv A b", "management x 1", "dev tun0", "config /x", "UP /x"} {
 		if c, _ := trim("client\n" + l + "\nremote vpn.example.com 1194\n"); c != "client\nremote vpn.example.com 1194\n\n" {

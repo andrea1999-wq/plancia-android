@@ -1,15 +1,17 @@
-// OpenVPN sul telefono, anche lui solo per Plancia. Il programma ufficiale (openvpn, processo a parte) cifra e decifra;
-// invece che alla rete del telefono consegna i pacchetti a questo motore ("dev-node unix:"), che li gestisce qui dentro.
+// OpenVPN on the phone, this too only for Plancia. The official program (openvpn, a separate process) encrypts and
+// decrypts; instead of handing the packets to the phone's network it hands them to this engine ("dev-node unix:"),
+// which deals with them in here.
 //
-// openvpn avvia di nuovo questo stesso programma e gli lascia il canale dei pacchetti: quella copia (hand) lo passa al motore e aspetta.
+// openvpn starts this same program again and leaves it the packet channel: that copy (hand) passes it to the engine and
+// waits.
 //
-// Durante l'accesso il motore può chiedere all'app, una riga per volta:
+// While signing in the engine can ask the app, one line at a time:
 //
-//	chiedi chiave            password della chiave privata
-//	chiedi accesso upc TESTO utente, password e codice: solo le lettere presenti; TESTO in base64
-//	chiedi codice - TESTO    seconda domanda del server
+//	chiedi chiave            password of the private key
+//	chiedi accesso upc TEXT  user name, password and code: only the letters present; TEXT in base64
+//	chiedi codice - TEXT     the server's second question
 //
-// La risposta è "ecco" seguito dai valori, ognuno come "=" e base64, oppure "annulla".
+// The answer is "ecco" followed by the values, each as "=" and base64, or "annulla" (cancelled).
 package main
 
 import (
@@ -47,7 +49,7 @@ func un64(s string) string {
 	return string(b)
 }
 
-// ---------- la copia avviata da openvpn ----------
+// ---------- the copy started by openvpn ----------
 
 func hand() {
 	fd, err := strconv.Atoi(os.Getenv("TUNTAP_SOCKET_FD"))
@@ -69,11 +71,11 @@ func hand() {
 		os.Exit(1)
 	}
 	syscall.Close(fd)
-	// openvpn controlla che questo processo sia vivo: resta finché vive il motore o finché openvpn lo ferma.
+	// openvpn checks that this process is alive: it stays as long as the engine lives or until openvpn stops it.
 	io.Copy(io.Discard, c)
 }
 
-// ---------- rete interna ----------
+// ---------- internal network ----------
 
 type ovpn struct {
 	mu      sync.Mutex
@@ -95,7 +97,7 @@ func (o *ovpn) dialer() (*netstack.Net, []string) {
 	return o.net, o.domains
 }
 
-// take riceve il canale dei pacchetti. Dopo una caduta, se gli indirizzi sono gli stessi, i collegamenti aperti continuano.
+// take receives the packet channel. After a drop, if the addresses are the same, the open connections go on.
 func (o *ovpn) take(c *net.UnixConn) {
 	buf, oob := make([]byte, 65536), make([]byte, 64)
 	c.SetReadDeadline(time.Now().Add(5 * time.Second))
@@ -205,7 +207,7 @@ func (o *ovpn) out(dev tun.Device, mtu int) {
 		o.mu.Lock()
 		p := o.pipe
 		o.mu.Unlock()
-		// Se la VPN è caduta il pacchetto si perde: TCP lo rimanda.
+		// If the VPN dropped the packet is lost: TCP sends it again.
 		p.Write(b[0][:n[0]])
 	}
 }
@@ -214,8 +216,8 @@ func (o *ovpn) out(dev tun.Device, mtu int) {
 
 var keep = map[string]bool{}
 
-// Passa solo quello che sta in questo elenco: è quello di engine/src/vpnconf.rs senza le voci che qui decide Plancia.
-// Così questo filtro vale da solo, anche se quello prima lasciasse passare qualcosa.
+// Only what is in this list gets through: it is that of engine/src/vpnconf.rs without the entries Plancia decides here.
+// This way the filter stands on its own, even if the earlier one let something through.
 func init() {
 	for _, k := range strings.Fields(`client proto proto-force remote remote-random resolv-retry nobind bind port lport rport local float persist-local-ip persist-remote-ip
 		key-direction remote-cert-tls remote-cert-ku remote-cert-eku ns-cert-type verify-x509-name peer-fingerprint tls-client tls-server tls-version-min tls-version-max tls-cipher tls-ciphersuites tls-cert-profile tls-groups tls-timeout tls-exit hand-window tran-window ecdh-curve
@@ -238,7 +240,7 @@ func trim(conf string) (string, bool) {
 			}
 		} else if strings.HasPrefix(t, "<") && strings.HasSuffix(t, ">") && t != "<connection>" && t != "</connection>" {
 			in = t[1 : len(t)-1]
-			// Un blocco vale come la direttiva con lo stesso nome.
+			// A block counts like the directive with the same name.
 			if !keep[in] {
 				die("configurazione", errors.New(in))
 			}
@@ -306,13 +308,13 @@ func runOvpn(set map[string][]string, in *bufio.Reader) *ovpn {
 	p := exec.Command(one("program"), "--config", "stdin", "--dev", "tun", "--dev-node", "unix:"+me, "--script-security", "2", "--setenv", "PLANCIA_TUN", filepath.Join(dir, "t"), "--persist-tun", "--persist-key", "--route-noexec", "--dns-updown", "disable",
 		"--auth-retry", "interact", "--management", filepath.Join(dir, "g"), "unix", "--management-client", "--management-query-passwords", "--management-hold", "--management-signal", "--verb", "3")
 	p.Env, p.Stdin, p.Dir = []string{}, strings.NewReader(conf), dir
-	// Se il motore muore di colpo, openvpn non deve restare acceso.
+	// If the engine dies abruptly, openvpn must not stay on.
 	p.SysProcAttr = &syscall.SysProcAttr{Pdeathsig: syscall.SIGKILL}
 	said, _ := p.StdoutPipe()
 	started, ended := make(chan error, 1), make(chan struct{})
 	why := ""
 	go func() {
-		// Pdeathsig segue il thread che ha avviato il programma: deve vivere quanto lui.
+		// Pdeathsig follows the thread that started the program: it must live as long as it does.
 		runtime.LockOSThread()
 		err := p.Start()
 		started <- err
@@ -335,7 +337,7 @@ func runOvpn(set map[string][]string, in *bufio.Reader) *ovpn {
 
 	var k net.Conn
 	var bye sync.Once
-	// Fine ordinata: openvpn saluta il server, poi spariscono i file.
+	// Orderly end: openvpn says goodbye to the server, then the files disappear.
 	finish := func(code int, lines ...any) {
 		bye.Do(func() {
 			if len(lines) > 0 {
@@ -384,7 +386,7 @@ func runOvpn(set map[string][]string, in *bufio.Reader) *ovpn {
 	say := func(l string) { io.WriteString(k, l+"\n") }
 	up := false
 	clock := time.AfterFunc(patience, func() { finish(1, "errore", "tempo") })
-	// Mentre l'utente scrive non si conta il tempo.
+	// While the user is typing the time isn't counted.
 	ask := func(q ...any) []string {
 		if up {
 			finish(1)

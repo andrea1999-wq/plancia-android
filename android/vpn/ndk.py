@@ -1,4 +1,4 @@
-# Tira fuori dal pacchetto NDK di Google solo quello che serve per compilare per arm64. Uso: python3 -I ndk.py archivio.zip cartella
+# Takes out of Google's NDK package only what is needed to build for arm64. Usage: python3 -I ndk.py archive.zip folder
 import zipfile,sys,re,os,stat
 z=zipfile.ZipFile(sys.argv[1]); out=sys.argv[2]; P=r'android-ndk-r30/toolchains/llvm/prebuilt/linux-x86_64/'
 keep=re.compile(P+r'(bin/(clang(-\d+)?|clang\+\+|ld\.lld|ld64\.lld|lld|llvm-(ar|ranlib|strip|readelf|readobj|objcopy|nm)|aarch64-linux-android26-clang)$|sysroot/usr/include/|sysroot/usr/lib/aarch64-linux-android/([^/]+$|26/)|lib/clang/[^/]+/(include/|lib/linux/(libclang_rt\.builtins-aarch64|aarch64/))|lib/lib[^/]*\.so[^/]*$|lib/x86_64-unknown-linux-gnu/lib[^/]*\.so)')

@@ -1,5 +1,6 @@
 name: Prove
-# A ogni modifica: prove senza telefono e compilazione. A mano anche l'APK in un emulatore e il desktop remoto contro un Windows vero.
+# At every change: tests without a phone and a build. By hand also the APK in an emulator and the remote desktop against
+# a real Windows.
 on:
   push: { branches: [main] }
   pull_request:
@@ -15,7 +16,7 @@ jobs:
       - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5
         with: { node-version: 22, cache: npm }
       - run: npm ci --ignore-scripts && rustup target add aarch64-linux-android
-      # Strumenti e motori VPN: si rifanno solo quando cambiano le loro ricette.
+      # Tools and VPN engines: they are made again only when their recipes change.
       - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: |
@@ -26,7 +27,7 @@ jobs:
       - run: cargo build --release --locked
         working-directory: engine/android
       - run: sudo mkdir -p /run/sshd && android/tests/test.sh
-      # Chiave usa e getta: questo APK serve per la prova, non per l'installazione.
+      # A throwaway key: this APK is for the test, not for installing.
       - run: node scripts/android.mjs
         env: { CI: "" }
       - name: Emulatore

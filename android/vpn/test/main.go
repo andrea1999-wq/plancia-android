@@ -1,5 +1,5 @@
-// Solo per le prove: la rete dietro a un server OpenVPN, senza permessi di amministratore.
-// La avvia openvpn con "dev-node unix:". 10.9.0.1 porta 2222 = PROVA_PORTA di questo PC; il DNS conosce solo srv.lan.test.
+// Only for the tests: the network behind an OpenVPN server, without administrator permissions. openvpn starts it with
+// "dev-node unix:". 10.9.0.1 port 2222 = PROVA_PORTA of this PC; the DNS knows only srv.lan.test.
 package main
 
 import (

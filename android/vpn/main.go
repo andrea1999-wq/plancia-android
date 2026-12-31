@@ -1,12 +1,14 @@
-// Motore VPN del telefono: vive dentro l'app, senza toccare la rete del resto del telefono. Qui c'è WireGuard, in ovpn.go OpenVPN.
+// The phone's VPN engine: it lives inside the app, without touching the network of the rest of the phone. WireGuard is
+// here, OpenVPN in ovpn.go.
 //
-// Da stdin arrivano righe "chiave=valore" (token, address, dns, mtu), una riga vuota, la configurazione
-// WireGuard nel formato di wireguard-go e un'altra riga vuota. Le chiavi non passano mai da un file.
-// Con "kind=openvpn" valgono invece config, user e password in base64, program (openvpn) e dir (cartella privata per i canali).
-// Quando stdin si chiude, cioè quando l'app non c'è più, il motore si spegne.
+// From stdin come "key=value" lines (token, address, dns, mtu), an empty line, the WireGuard configuration in
+// wireguard-go's format and another empty line. The keys never go through a file. With "kind=openvpn" the lines are
+// config, user and password in base64, program (openvpn) and dir (private folder for the channels). When stdin closes,
+// that is when the app is gone, the engine turns off.
 //
-// Su stdout esce "porta N" (più " dns" se i nomi si risolvono dentro la VPN) o "errore PERCHÉ". Lì, solo dal telefono stesso, ogni collegamento comincia con "token host porta\n";
-// la risposta è "ok\n" oppure "no rete\n" / "no vpn\n" (la VPN non è collegata).
+// On stdout comes "porta N" (the port, plus " dns" if names are resolved inside the VPN) or "errore WHY". On that port,
+// only from the phone itself, each connection starts with "token host port\n"; the answer is "ok\n" or "no rete\n" (no
+// network) / "no vpn\n" (the VPN isn't connected).
 package main
 
 import (
@@ -80,7 +82,7 @@ func serve(c net.Conn, token string, e engine) {
 	defer cancel()
 	n, domains := e.dialer()
 	var far net.Conn
-	// Un nome corto si cerca prima nei domini annunciati dalla VPN.
+	// A short name is looked for first in the domains announced by the VPN.
 	if !strings.ContainsAny(w[1], ".:") {
 		for _, x := range domains {
 			if far, err = n.DialContext(ctx, "tcp", net.JoinHostPort(w[1]+"."+x, w[2])); err == nil {

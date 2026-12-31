@@ -11,144 +11,572 @@ import android.widget.*
 import java.util.concurrent.Executors
 import org.json.JSONObject
 
-/** L'unica attività: le schermate stanno una sopra l'altra, le domande salgono dal basso. */
+/** The only activity: the screens sit one on top of the other, the questions rise from the bottom. */
 class MainActivity : Activity() {
-    lateinit var v: Vista; private set
-    lateinit var pref: Preferenze; private set
-    lateinit var archivio: Archivio; private set
-    lateinit var dita: Dita; private set
-    lateinit var disco: Disco; private set
-    val rete = Rete(this)
-    /** Terminali, file e desktop aperti: restano collegati anche con Plancia bloccata. */
-    val aperte = ArrayList<Aperta>()
-    private val filo = Handler(Looper.getMainLooper())
-    private val fondo = Executors.newSingleThreadExecutor()
-    private lateinit var radice: FrameLayout; private lateinit var sotto: FrameLayout; private lateinit var sopra: FrameLayout
-    private val pile = ArrayList<Pagina>(); private var blocco: Sblocco? = null
-    private val domande = ArrayList<Domanda>(); private var mostrata: Any? = null; private var foglio: (() -> Unit)? = null
-    private var via = 0L; private val scade = Runnable { archivio.blocca() }
-    private var scelto: ((Intent?) -> Unit)? = null
-    val cima get() = pile.lastOrNull()
+    lateinit var v: Widgets
+        private set
+
+    lateinit var prefs: Preferences
+        private set
+
+    lateinit var archive: Archive
+        private set
+
+    lateinit var fingerprints: FingerprintSensor
+        private set
+
+    lateinit var disk: Disk
+        private set
+
+    val connections = Connections(this)
+    /** Open terminals, files and desktops: they stay connected even with Plancia locked. */
+    val openSessions = ArrayList<OpenSession>()
+    private val ui = Handler(Looper.getMainLooper())
+    private val queue = Executors.newSingleThreadExecutor()
+    private lateinit var root: FrameLayout
+    private lateinit var below: FrameLayout
+    private lateinit var above: FrameLayout
+    private val stack = ArrayList<Page>()
+    private var lockPage: UnlockPage? = null
+    private val questions = ArrayList<Question>()
+    private var shownQuestion: Any? = null
+    private var sheet: (() -> Unit)? = null
+    private var leftAt = 0L
+    private val expire = Runnable { archive.lock() }
+    private var picked: ((Intent?) -> Unit)? = null
+    val top
+        get() = stack.lastOrNull()
 
     override fun onCreate(b: Bundle?) {
-        super.onCreate(b); val lib = applicationInfo.nativeLibraryDir; Vpn.program = "$lib/libvpn.so"; Vpn.openvpn = "$lib/libopenvpn.so"; Vpn.dir = cacheDir.path; Vpn.clean(); Vpn.mesh = "$lib/libheadscale.so"; Vpn.home = noBackupFilesDir.path; reti()
-        Vpn.browse = java.util.function.Consumer { u -> runOnUiThread { try { startActivity(Intent(Intent.ACTION_VIEW, android.net.Uri.parse(u))) } catch (e: android.content.ActivityNotFoundException) { avvisa(T.r("Approva questo dispositivo: {0}", u)) } } }
-        v = Vista(this); pref = Preferenze(this); disco = Disco(this, pref); dita = Dita(this); parla(); archivio = Archivio(disco, dita, fondo) { aggiorna() }; Update.say = java.util.function.Consumer { runOnUiThread { avvisa(it) } }
-        sotto = FrameLayout(this); sopra = FrameLayout(this); radice = FrameLayout(this).apply { setBackgroundColor(Colori.FONDO); addView(sotto); addView(sopra); filterTouchesWhenObscured = true }
-        setContentView(radice); window.decorView.setBackgroundColor(Colori.FONDO); scherma()
-        if (Build.VERSION.SDK_INT >= 30) radice.setOnApplyWindowInsetsListener { w, i -> val x = i.getInsets(WindowInsets.Type.systemBars() or WindowInsets.Type.ime() or WindowInsets.Type.displayCutout()); w.setPadding(x.left, x.top, x.right, x.bottom); WindowInsets.CONSUMED }
-        if (Build.VERSION.SDK_INT >= 33) onBackInvokedDispatcher.registerOnBackInvokedCallback(0) { indietro() }
-        lavora({ archivio.avvia() }) {}
+        super.onCreate(b)
+        val lib = applicationInfo.nativeLibraryDir
+        Vpn.program = "$lib/libvpn.so"
+        Vpn.openvpn = "$lib/libopenvpn.so"
+        Vpn.dir = cacheDir.path
+        Vpn.clean()
+        Vpn.mesh = "$lib/libheadscale.so"
+        Vpn.home = noBackupFilesDir.path
+        watchNetwork()
+        Vpn.browse =
+            java.util.function.Consumer { u ->
+                runOnUiThread {
+                    try {
+                        startActivity(Intent(Intent.ACTION_VIEW, android.net.Uri.parse(u)))
+                    } catch (e: android.content.ActivityNotFoundException) {
+                        tell(T.r("Approva questo dispositivo: {0}", u))
+                    }
+                }
+            }
+        v = Widgets(this)
+        prefs = Preferences(this)
+        disk = Disk(this, prefs)
+        fingerprints = FingerprintSensor(this)
+        applyLanguage()
+        archive = Archive(disk, fingerprints, queue) { refresh() }
+        Update.say = java.util.function.Consumer { runOnUiThread { tell(it) } }
+        below = FrameLayout(this)
+        above = FrameLayout(this)
+        root =
+            FrameLayout(this).apply {
+                setBackgroundColor(Colors.BACKGROUND)
+                addView(below)
+                addView(above)
+                filterTouchesWhenObscured = true
+            }
+        setContentView(root)
+        window.decorView.setBackgroundColor(Colors.BACKGROUND)
+        guardScreen()
+        if (Build.VERSION.SDK_INT >= 30)
+            root.setOnApplyWindowInsetsListener { w, i ->
+                val x =
+                    i.getInsets(
+                        WindowInsets.Type.systemBars() or WindowInsets.Type.ime() or WindowInsets.Type.displayCutout()
+                    )
+                w.setPadding(x.left, x.top, x.right, x.bottom)
+                WindowInsets.CONSUMED
+            }
+        if (Build.VERSION.SDK_INT >= 33) onBackInvokedDispatcher.registerOnBackInvokedCallback(0) { goBack() }
+        work({ archive.start() }) {}
     }
-    /** Headscale deve sapere su quale rete sta il telefono, anche quando passa dal Wi-Fi al 5G. */
-    private fun reti() {
+
+    /** Headscale must know which network the phone is on, even when it moves from Wi-Fi to 5G. */
+    private fun watchNetwork() {
         val c = applicationContext.getSystemService(android.net.ConnectivityManager::class.java) ?: return
-        Vpn.network = java.util.concurrent.Callable { righe(c.getLinkProperties(c.activeNetwork)) }
-        if (!ascolta) { ascolta = true; c.registerDefaultNetworkCallback(object : android.net.ConnectivityManager.NetworkCallback() { override fun onLinkPropertiesChanged(n: android.net.Network, p: android.net.LinkProperties) = Vpn.changed() }) }
-    }
-    /** Password e server non devono finire in schermate, registrazioni, anteprime delle app recenti o sotto finestre di altre app. */
-    fun scherma() { val f = WindowManager.LayoutParams.FLAG_SECURE; if (pref.schermate) window.clearFlags(f) else window.addFlags(f); if (Build.VERSION.SDK_INT >= 31) window.setHideOverlayWindows(true) }
-    fun parla() { Motore.lingua(if (pref.lingua == "auto") java.util.Locale.getDefault().language else pref.lingua) }
-
-    /** Un lavoro sul filo dell'archivio, uno alla volta. Gli errori si mostrano, se `male` non fa altro. */
-    fun <R> archivia(fai: () -> R, male: (Exception) -> Unit = { avvisa(it.message ?: it.javaClass.simpleName) }, poi: (R) -> Unit) { fondo.execute { esegui(fai, male, poi) } }
-    /** Un lavoro che può durare: non deve fermare i salvataggi. */
-    fun <R> lavora(fai: () -> R, male: (Exception) -> Unit = { avvisa(it.message ?: it.javaClass.simpleName) }, poi: (R) -> Unit) { Thread({ esegui(fai, male, poi) }, "lavoro").start() }
-    private fun <R> esegui(fai: () -> R, male: (Exception) -> Unit, poi: (R) -> Unit) { try { val r = fai(); runOnUiThread { if (!isDestroyed) poi(r) } } catch (e: Exception) { runOnUiThread { if (!isDestroyed) male(e) } } }
-
-    // ---------- schermate ----------
-    private var atteso = false
-    /** Ridisegna quello che si vede. Più richieste vicine ne fanno una sola. */
-    fun aggiorna() { synchronized(this) { if (atteso) return; atteso = true }; filo.post { synchronized(this) { atteso = false }; if (!isDestroyed) ridisegna() } }
-    private fun ridisegna() {
-        if (archivio.stato == Archivio.Stato.CARICA) return
-        if (archivio.stato != Archivio.Stato.APERTO) {
-            if (blocco == null) { tastiera(false); foglio?.invoke(); blocco = Sblocco(this); sotto.removeAllViews(); sotto.addView(blocco!!.vista) }
-            // Quello che si stava modificando sparisce con il blocco; i collegamenti aperti no.
-            pile.removeAll { it is Modifica || it is Impostazioni }; mostraDomanda(); blocco!!.aggiorna(); return
+        Vpn.network = java.util.concurrent.Callable { networkLines(c.getLinkProperties(c.activeNetwork)) }
+        if (!listening) {
+            listening = true
+            c.registerDefaultNetworkCallback(
+                object : android.net.ConnectivityManager.NetworkCallback() {
+                    override fun onLinkPropertiesChanged(n: android.net.Network, p: android.net.LinkProperties) =
+                        Vpn.changed()
+                }
+            )
         }
-        if (blocco != null || pile.isEmpty()) { blocco = null; if (pile.isEmpty()) { pile.add(Elenco(this)); if (Canale.BASE.isNotEmpty()) Novita.cerca(this, true) }; mostra() }
-        cima!!.aggiorna(); mostraDomanda()
     }
-    private fun mostra() { val p = cima!!; if (sotto.getChildAt(0) !== p.vista || sotto.childCount != 1) { sotto.removeAllViews(); (p.vista.parent as? ViewGroup)?.removeView(p.vista); sotto.addView(p.vista) }; p.entra() }
-    fun vai(p: Pagina) { cima?.esce(); pile.remove(p); pile.add(p); mostra(); p.aggiorna() }
-    fun chiudi(p: Pagina) { if (p !in pile) return; val era = p === cima; p.esce(); pile.remove(p); if (era && archivio.stato == Archivio.Stato.APERTO) { tastiera(false); if (pile.isEmpty()) pile.add(Elenco(this)); mostra(); cima!!.aggiorna() } }
-    /** Dalla schermata di una cosa aperta si torna all'elenco, senza chiudere niente. */
-    fun indietro() {
-        if (foglio != null) return foglio!!.invoke(); if (blocco != null) { moveTaskToBack(true); return }
-        val p = cima ?: return finish(); if (p.indietro()) return; if (pile.size > 1) chiudi(p) else moveTaskToBack(true)
-    }
-    /** I testi delle schermate già fatte sono nella lingua di prima: si rifanno. */
-    fun lingua() { pile.indices.filter { pile[it] is Elenco }.forEach { pile[it] = Elenco(this) } }
-    @Deprecated("Deprecated in Java") override fun onBackPressed() = indietro()
 
-    fun apri(x: Aperta) { aperte.add(x); mostra(x) }
-    fun mostra(x: Aperta) = vai(pile.find { it is DiAperta && it.di === x } ?: x.pagina(this))
-    fun togli(x: Aperta) { x.chiudi(); aperte.remove(x); pile.filter { it is DiAperta && it.di === x }.forEach { chiudi(it) }; aggiorna() }
+    /**
+     * Passwords and servers must not end target in screenshots, recordings, previews of recent apps or under other
+     * apps' windows.
+     */
+    fun guardScreen() {
+        val f = WindowManager.LayoutParams.FLAG_SECURE
+        if (prefs.screenshots) window.clearFlags(f) else window.addFlags(f)
+        if (Build.VERSION.SDK_INT >= 31) window.setHideOverlayWindows(true)
+    }
 
-    // ---------- domande, menu e avvisi ----------
-    fun chiedi(d: Domanda) { domande.add(d); mostraDomanda() }
-    fun ritira(d: Domanda) { domande.remove(d); if (mostrata === d) { sopra.removeAllViews(); mostrata = null; foglio = null }; mostraDomanda() }
-    fun conferma(titolo: String, testo: String, ok: String, pericolo: Boolean = false, si: () -> Unit) = chiedi(Domanda(titolo, testo, ok = ok, pericolo = pericolo) { if (it != null) si() })
-    private fun mostraDomanda() {
-        val aperto = archivio.stato == Archivio.Stato.APERTO; if (!aperto && mostrata != null) { sopra.removeAllViews(); mostrata = null; foglio = null }
-        val d = domande.firstOrNull(); if (d == null || !aperto || mostrata != null) return; mostrata = d
-        fun fine(r: List<String>?) { domande.remove(d); sopra.removeAllViews(); mostrata = null; foglio = null; tastiera(false); d.esito(r); mostraDomanda() }
-        val valori = d.campi.map { it.valore }.toMutableList(); val campi = d.campi.mapIndexed { i, c -> v.campo(c.valore, if (c.segreto) Vista.Scrive.PASSWORD else Vista.Scrive.TESTO, fondo = Colori.FONDO) { valori[i] = it } }
-        val dentro = v.colonna(v.testo(d.titolo, 19, if (d.pericolo) Colori.MALE else Colori.TESTO, true), spazio = 16)
-        if (d.testo.isNotEmpty()) dentro.addView(v.testo(d.testo, 16, Colori.TENUE).apply { setTextIsSelectable(true) }, v.larga()); campi.forEachIndexed { i, c -> dentro.addView(v.etichetta(d.campi[i].nome, c), v.larga()); if (i == campi.size - 1) v.alla(c) { fine(valori) } }
-        dentro.addView(v.fila(v.bottone(T.r("Annulla")) { fine(null) }, v.bottone(d.ok, if (d.pericolo) Vista.Tipo.ROSSO else Vista.Tipo.PIENO) { fine(valori) }, spazio = 10).apply { gravity = Gravity.END }, v.larga())
-        velo(dentro) { fine(null) }; campi.firstOrNull()?.let { scrivi(it) }
+    fun applyLanguage() {
+        Motore.language(if (prefs.language == "auto") java.util.Locale.getDefault().language else prefs.language)
     }
-    private fun velo(dentro: View, via: () -> Unit) {
-        tastiera(false); val f = ScrollView(this).apply { background = v.tondo(Colori.CARTA, 24); isClickable = true; dentro.setPadding(v.dp(20), v.dp(22), v.dp(20), v.dp(22)); addView(dentro) }
-        sopra.removeAllViews(); sopra.addView(FrameLayout(this).apply { setBackgroundColor(0xBF05070C.toInt()); setOnClickListener { }; addView(f, FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM).apply { topMargin = v.dp(40) }) }); foglio = via
-    }
-    /** Un foglio libero dal basso. Restituisce come chiuderlo. */
-    fun foglio(fai: (chiudi: () -> Unit) -> View): () -> Unit { val segno = Any(); val via = { if (mostrata === segno) { sopra.removeAllViews(); mostrata = null; foglio = null; tastiera(false); mostraDomanda() } }; val d = fai(via); if (mostrata is Domanda) return {}; mostrata = segno; velo(d, via); return via }
-    /** Un elenco di voci fra cui scegliere. */
-    fun scegli(titolo: String, voci: List<String>, scelta: Int = -1, fai: (Int) -> Unit) = foglio { chiudi ->
-        v.colonna(v.testo(titolo, 19, forte = true).apply { setPadding(0, 0, 0, v.dp(8)) }).apply { voci.forEachIndexed { i, s -> addView(v.testo(s, 16, if (i == scelta) Colori.ACCENTO else Colori.TESTO).apply { minHeight = v.dp(50); gravity = Gravity.CENTER_VERTICAL; background = v.tocco(null, 11); if (i == scelta) setCompoundDrawablesWithIntrinsicBounds(null, null, v.icona("check", 20, Colori.ACCENTO), null); setOnClickListener { chiudi(); fai(i) } }, v.larga()) } }
-    }
-    private var avviso: View? = null; private val zitto = Runnable { avviso?.let { radice.removeView(it) }; avviso = null }
-    fun avvisa(s: String) { filo.removeCallbacks(zitto); zitto.run(); avviso = v.testo(s, 16).apply { background = v.tondo(Colori.AVVISO, 14); setPadding(v.dp(16), v.dp(14), v.dp(16), v.dp(14)); elevation = v.dp(8).toFloat(); accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE }; radice.addView(avviso, FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM).apply { setMargins(v.dp(16), 0, v.dp(16), v.dp(96)) }); filo.postDelayed(zitto, 5000) }
-    fun tastiera(si: Boolean, su: View? = null) { val i = getSystemService(InputMethodManager::class.java); if (si && su != null) { su.requestFocus(); i.showSoftInput(su, 0) } else { i.hideSoftInputFromWindow(radice.windowToken, 0) } }
-    private fun scrivi(e: EditText) { e.requestFocus(); e.post { tastiera(true, e) } }
 
-    // ---------- finestre di Android ----------
-    /** Apre una finestra di sistema e dà la risposta a `fai`; null = annullato. */
-    fun sistema(i: Intent, fai: (Intent?) -> Unit) { scelto = fai; try { startActivityForResult(i, 1) } catch (e: ActivityNotFoundException) { scelto = null; avvisa(T.r("Selettore dei file non disponibile")); fai(null) } }
-    @Deprecated("Deprecated in Java") override fun onActivityResult(codice: Int, esito: Int, d: Intent?) { if (codice != 1) return; val f = scelto ?: return; scelto = null; f(if (esito == RESULT_OK) d else null) }
-    /** Sceglie il file dell'archivio, su un drive qualunque. */
-    fun scegliFile(poi: () -> Unit) = sistema(Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("*/*").addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION or Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION)) { d -> d?.data?.let { u -> archivia({ disco.scelto(u) }) { poi() } } }
-    fun sincronizza(dillo: Boolean) = archivia({ archivio.sincronizza() }) { if (dillo) avvisa(if (archivio.sync == Archivio.Sync.OK) T.r("Archivio sincronizzato") else archivio.messaggio) }
+    /** A job on the vault's thread, one at a time. Errors are shown, unless `onError` does something else. */
+    fun <R> onArchive(
+        perform: () -> R,
+        onError: (Exception) -> Unit = { tell(it.message ?: it.javaClass.simpleName) },
+        then: (R) -> Unit,
+    ) {
+        queue.execute { runNow(perform, onError, then) }
+    }
+
+    /** A job that may take long: it must not hold target the saves. */
+    fun <R> work(
+        perform: () -> R,
+        onError: (Exception) -> Unit = { tell(it.message ?: it.javaClass.simpleName) },
+        then: (R) -> Unit,
+    ) {
+        Thread({ runNow(perform, onError, then) }, "lavoro").start()
+    }
+
+    private fun <R> runNow(perform: () -> R, onError: (Exception) -> Unit, then: (R) -> Unit) {
+        try {
+            val r = perform()
+            runOnUiThread { if (!isDestroyed) then(r) }
+        } catch (e: Exception) {
+            runOnUiThread { if (!isDestroyed) onError(e) }
+        }
+    }
+
+    // ---------- screens ----------
+    private var drawPending = false
+
+    /** Redraws what is visible. Several requests close together make only one. */
+    fun refresh() {
+        synchronized(this) {
+            if (drawPending) return
+            drawPending = true
+        }
+        ui.post {
+            synchronized(this) { drawPending = false }
+            if (!isDestroyed) redraw()
+        }
+    }
+
+    private fun redraw() {
+        if (archive.state == Archive.State.LOADING) return
+        if (archive.state != Archive.State.UNLOCKED) {
+            if (lockPage == null) {
+                keyboard(false)
+                sheet?.invoke()
+                lockPage = UnlockPage(this)
+                below.removeAllViews()
+                below.addView(lockPage!!.view)
+            }
+            // What was being edited disappears with the lock; the open connections don't.
+            stack.removeAll { it is EditPage || it is SettingsPage }
+            showQuestion()
+            lockPage!!.refresh()
+            return
+        }
+        if (lockPage != null || stack.isEmpty()) {
+            lockPage = null
+            if (stack.isEmpty()) {
+                stack.add(ServerList(this))
+                if (Canale.BASE.isNotEmpty()) Updates.search(this, true)
+            }
+            show()
+        }
+        top!!.refresh()
+        showQuestion()
+    }
+
+    private fun show() {
+        val p = top!!
+        if (below.getChildAt(0) !== p.view || below.childCount != 1) {
+            below.removeAllViews()
+            (p.view.parent as? ViewGroup)?.removeView(p.view)
+            below.addView(p.view)
+        }
+        p.enter()
+    }
+
+    fun go(p: Page) {
+        top?.onLeave()
+        stack.remove(p)
+        stack.add(p)
+        show()
+        p.refresh()
+    }
+
+    fun close(p: Page) {
+        if (p !in stack) return
+        val wasTop = p === top
+        p.onLeave()
+        stack.remove(p)
+        if (wasTop && archive.state == Archive.State.UNLOCKED) {
+            keyboard(false)
+            if (stack.isEmpty()) stack.add(ServerList(this))
+            show()
+            top!!.refresh()
+        }
+    }
+
+    /** From the screen of an open thing one goes back to the list, without closing anything. */
+    fun goBack() {
+        if (sheet != null) return sheet!!.invoke()
+        if (lockPage != null) {
+            moveTaskToBack(true)
+            return
+        }
+        val p = top ?: return finish()
+        if (p.goBack()) return
+        if (stack.size > 1) close(p) else moveTaskToBack(true)
+    }
+
+    /** The texts of the screens already made are in the earlier language: they are made again. */
+    fun language() {
+        stack.indices.filter { stack[it] is ServerList }.forEach { stack[it] = ServerList(this) }
+    }
+
+    @Deprecated("Deprecated in Java") override fun onBackPressed() = goBack()
+
+    fun open(x: OpenSession) {
+        openSessions.add(x)
+        show(x)
+    }
+
+    fun show(x: OpenSession) = go(stack.find { it is SessionPage && it.session === x } ?: x.page(this))
+
+    fun remove(x: OpenSession) {
+        x.close()
+        openSessions.remove(x)
+        stack.filter { it is SessionPage && it.session === x }.forEach { close(it) }
+        refresh()
+    }
+
+    // ---------- questions, menus and notices ----------
+    fun ask(d: Question) {
+        questions.add(d)
+        showQuestion()
+    }
+
+    fun withdraw(d: Question) {
+        questions.remove(d)
+        if (shownQuestion === d) {
+            above.removeAllViews()
+            shownQuestion = null
+            sheet = null
+        }
+        showQuestion()
+    }
+
+    fun confirm(title: String, text: String, ok: String, danger: Boolean = false, onYes: () -> Unit) =
+        ask(Question(title, text, ok = ok, danger = danger) { if (it != null) onYes() })
+
+    private fun showQuestion() {
+        val unlocked = archive.state == Archive.State.UNLOCKED
+        if (!unlocked && shownQuestion != null) {
+            above.removeAllViews()
+            shownQuestion = null
+            sheet = null
+        }
+        val d = questions.firstOrNull()
+        if (d == null || !unlocked || shownQuestion != null) return
+        shownQuestion = d
+        fun finish(r: List<String>?) {
+            questions.remove(d)
+            above.removeAllViews()
+            shownQuestion = null
+            sheet = null
+            keyboard(false)
+            d.outcome(r)
+            showQuestion()
+        }
+        val values = d.fields.map { it.value }.toMutableList()
+        val fields =
+            d.fields.mapIndexed { i, c ->
+                v.field(
+                    c.value,
+                    if (c.secret) Widgets.InputKind.PASSWORD else Widgets.InputKind.TEXT,
+                    fill = Colors.BACKGROUND,
+                ) {
+                    values[i] = it
+                }
+            }
+        val inside = v.column(v.label(d.title, 19, if (d.danger) Colors.BAD else Colors.TEXT, true), spacing = 16)
+        if (d.text.isNotEmpty())
+            inside.addView(v.label(d.text, 16, Colors.MUTED).apply { setTextIsSelectable(true) }, v.wide())
+        fields.forEachIndexed { i, c ->
+            inside.addView(v.labelled(d.fields[i].name, c), v.wide())
+            if (i == fields.size - 1) v.onImeAction(c) { finish(values) }
+        }
+        inside.addView(
+            v.row(
+                    v.button(T.r("Annulla")) { finish(null) },
+                    v.button(d.ok, if (d.danger) Widgets.Kind.RED else Widgets.Kind.FILLED) { finish(values) },
+                    spacing = 10,
+                )
+                .apply { gravity = Gravity.END },
+            v.wide(),
+        )
+        veil(inside) { finish(null) }
+        fields.firstOrNull()?.let { focus(it) }
+    }
+
+    private fun veil(inside: View, onDismiss: () -> Unit) {
+        keyboard(false)
+        val f =
+            ScrollView(this).apply {
+                background = v.rounded(Colors.CARD, 24)
+                isClickable = true
+                inside.setPadding(v.dp(20), v.dp(22), v.dp(20), v.dp(22))
+                addView(inside)
+            }
+        above.removeAllViews()
+        above.addView(
+            FrameLayout(this).apply {
+                setBackgroundColor(0xBF05070C.toInt())
+                setOnClickListener {}
+                addView(f, FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM).apply { topMargin = v.dp(40) })
+            }
+        )
+        sheet = onDismiss
+    }
+
+    /** A free sheet from the bottom. Returns how to close it. */
+    fun sheet(perform: (close: () -> Unit) -> View): () -> Unit {
+        val flag = Any()
+        val dismiss = {
+            if (shownQuestion === flag) {
+                above.removeAllViews()
+                shownQuestion = null
+                sheet = null
+                keyboard(false)
+                showQuestion()
+            }
+        }
+        val d = perform(dismiss)
+        if (shownQuestion is Question) return {}
+        shownQuestion = flag
+        veil(d, dismiss)
+        return dismiss
+    }
+
+    /** A list of entries to choose from. */
+    fun choose(title: String, items: List<String>, choice: Int = -1, perform: (Int) -> Unit) = sheet { close ->
+        v.column(v.label(title, 19, strong = true).apply { setPadding(0, 0, 0, v.dp(8)) }).apply {
+            items.forEachIndexed { i, s ->
+                addView(
+                    v.label(s, 16, if (i == choice) Colors.ACCENT else Colors.TEXT).apply {
+                        minHeight = v.dp(50)
+                        gravity = Gravity.CENTER_VERTICAL
+                        background = v.ripple(null, 11)
+                        if (i == choice)
+                            setCompoundDrawablesWithIntrinsicBounds(
+                                null,
+                                null,
+                                v.icon("check", 20, Colors.ACCENT),
+                                null,
+                            )
+                        setOnClickListener {
+                            close()
+                            perform(i)
+                        }
+                    },
+                    v.wide(),
+                )
+            }
+        }
+    }
+
+    private var notice: View? = null
+    private val hideNotice = Runnable {
+        notice?.let { root.removeView(it) }
+        notice = null
+    }
+
+    fun tell(s: String) {
+        ui.removeCallbacks(hideNotice)
+        hideNotice.run()
+        notice =
+            v.label(s, 16).apply {
+                background = v.rounded(Colors.NOTICE, 14)
+                setPadding(v.dp(16), v.dp(14), v.dp(16), v.dp(14))
+                elevation = v.dp(8).toFloat()
+                accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
+            }
+        root.addView(
+            notice,
+            FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM).apply { setMargins(v.dp(16), 0, v.dp(16), v.dp(96)) },
+        )
+        ui.postDelayed(hideNotice, 5000)
+    }
+
+    fun keyboard(on: Boolean, target: View? = null) {
+        val i = getSystemService(InputMethodManager::class.java)
+        if (on && target != null) {
+            target.requestFocus()
+            i.showSoftInput(target, 0)
+        } else {
+            i.hideSoftInputFromWindow(root.windowToken, 0)
+        }
+    }
+
+    private fun focus(e: EditText) {
+        e.requestFocus()
+        e.post { keyboard(true, e) }
+    }
+
+    // ---------- Android's windows ----------
+    /** Opens a system window and gives the answer to `perform`; null = cancelled. */
+    fun startSystem(i: Intent, perform: (Intent?) -> Unit) {
+        picked = perform
+        try {
+            startActivityForResult(i, 1)
+        } catch (e: ActivityNotFoundException) {
+            picked = null
+            tell(T.r("Selettore dei file non disponibile"))
+            perform(null)
+        }
+    }
+
+    @Deprecated("Deprecated in Java")
+    override fun onActivityResult(code: Int, outcome: Int, d: Intent?) {
+        if (code != 1) return
+        val f = picked ?: return
+        picked = null
+        f(if (outcome == RESULT_OK) d else null)
+    }
+
+    /** Chooses the vault's file, on any drive. */
+    fun chooseFile(then: () -> Unit) =
+        startSystem(
+            Intent(Intent.ACTION_OPEN_DOCUMENT)
+                .addCategory(Intent.CATEGORY_OPENABLE)
+                .setType("*/*")
+                .addFlags(
+                    Intent.FLAG_GRANT_READ_URI_PERMISSION or
+                        Intent.FLAG_GRANT_WRITE_URI_PERMISSION or
+                        Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION
+                )
+        ) { d ->
+            d?.data?.let { u -> onArchive({ disk.picked(u) }) { then() } }
+        }
+
+    fun syncNow(tellUser: Boolean) =
+        onArchive({ archive.syncNow() }) {
+            if (tellUser) tell(if (archive.sync == Archive.Sync.OK) T.r("Archivio sincronizzato") else archive.message)
+        }
+
     /** Solo indirizzi web: altri tipi di collegamento potrebbero aprire app qualunque. */
-    fun web(u: String): Boolean { if (!Regex("(?i)https?://.+").matches(u)) return false; try { startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(u)).addCategory(Intent.CATEGORY_BROWSABLE)) } catch (e: ActivityNotFoundException) { avvisa(T.r("Nessun browser trovato")) }; return true }
-    /** Solo a collegamento riuscito, così non copre la conferma dell'identità del server. */
-    fun notifiche() = runOnUiThread { if (Build.VERSION.SDK_INT >= 33 && !pref.notifiche && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != 0) { pref.notifiche = true; requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), 2) } }
-    val versione: String get() = packageManager.getPackageInfo(packageName, 0).versionName ?: ""
-
-    // ---------- apertura di una sessione ----------
-    fun apri(s: JSONObject) {
-        val k = Tipo.di(s.tipo)
-        if (s.tipo == "browser") { if (!web(s.s("url"))) avvisa(T.r("Indirizzo non valido")) else if (s.s("vpnId").isNotEmpty() || s.s("jumpId").isNotEmpty()) avvisa(T.r("Il browser del telefono non passa dalla VPN o dal server ponte di Plancia")); return }
-        if (s.tipo == "mosh") avvisa(T.r("Dal telefono si apre come SSH normale")) else if (s.tipo !in Tipo.QUI) return avvisa(T.r("{0} funziona solo dal PC", k.nome))
-        when (k.come) { "file" -> apriFile(s); "desk" -> apriDesk(s); else -> apri(Scheda(this, s)) }
+    fun openWeb(u: String): Boolean {
+        if (!Regex("(?i)https?://.+").matches(u)) return false
+        try {
+            startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(u)).addCategory(Intent.CATEGORY_BROWSABLE))
+        } catch (e: ActivityNotFoundException) {
+            tell(T.r("Nessun browser trovato"))
+        }
+        return true
     }
 
-    override fun onResume() { super.onResume(); filo.removeCallbacks(scade); val da = via; via = 0; if (da != 0L && SystemClock.elapsedRealtime() - da > pref.blocco * 60_000L) archivio.blocca() else if (da != 0L) { archivio.guarda(); if (archivio.stato == Archivio.Stato.APERTO) sincronizza(false) }; if (archivio.stato == Archivio.Stato.APERTO) (cima as? StatoPagina)?.davanti(true); aggiorna() }
-    override fun onPause() { super.onPause(); (cima as? StatoPagina)?.davanti(false); via = SystemClock.elapsedRealtime(); filo.postDelayed(scade, pref.blocco * 60_000L) }
-    // Con lo schermo diviso l'app può essere in pausa e vedersi ancora: qui conta solo se si vede.
-    override fun onStart() { super.onStart(); (cima as? DeskPagina)?.di?.davanti = true }
-    override fun onStop() { (cima as? DeskPagina)?.di?.davanti = false; super.onStop() }
-    override fun onDestroy() { filo.removeCallbacksAndMessages(null); for (x in aperte) x.chiudi(); domande.toList().forEach { it.esito(null) }; Vpn.stopAll(); KeepAlive.set(applicationContext, 0); fondo.shutdown(); super.onDestroy() }
-}
-/** La schermata di una cosa aperta. */
-interface DiAperta { val di: Aperta }
+    /** Only once connected, so it doesn't cover the confirmation of the server's identity. */
+    fun askNotifications() = runOnUiThread {
+        if (
+            Build.VERSION.SDK_INT >= 33 &&
+                !prefs.askNotifications &&
+                checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != 0
+        ) {
+            prefs.askNotifications = true
+            requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), 2)
+        }
+    }
 
-private var ascolta = false
-/** Indirizzi e DNS di una rete, come li vuole il motore. Quelli validi solo sul cavo (fe80::) non servono. */
-internal fun righe(p: android.net.LinkProperties?): String {
-    if (p == null) return ""; fun nudo(a: java.net.InetAddress) = a.hostAddress!!.substringBefore('%')
-    return (p.linkAddresses.filter { !it.address.isLinkLocalAddress && !it.address.isLoopbackAddress }.map { "address=${nudo(it.address)}/${it.prefixLength}" } + p.dnsServers.filter { !it.isLinkLocalAddress }.map { "dns=${nudo(it)}" }).joinToString("") { it + "\n" }
+    val version: String
+        get() = packageManager.getPackageInfo(packageName, 0).versionName ?: ""
+
+    // ---------- opening a session ----------
+    fun open(s: JSONObject) {
+        val k = Kind.of(s.kind)
+        if (s.kind == "browser") {
+            if (!openWeb(s.s("url"))) tell(T.r("Indirizzo non valido"))
+            else if (s.s("vpnId").isNotEmpty() || s.s("jumpId").isNotEmpty())
+                tell(T.r("Il browser del telefono non passa dalla VPN o dal server ponte di Plancia"))
+            return
+        }
+        if (s.kind == "mosh") tell(T.r("Dal telefono si apre come SSH normale"))
+        else if (s.kind !in Kind.HERE) return tell(T.r("{0} funziona solo dal PC", k.name))
+        when (k.how) {
+            "file" -> openFiles(s)
+            "desk" -> openDesk(s)
+            else -> open(TermTab(this, s))
+        }
+    }
+
+    override fun onResume() {
+        super.onResume()
+        ui.removeCallbacks(expire)
+        val from = leftAt
+        leftAt = 0
+        if (from != 0L && SystemClock.elapsedRealtime() - from > prefs.lockPage * 60_000L) archive.lock()
+        else if (from != 0L) {
+            archive.checkFingerprint()
+            if (archive.state == Archive.State.UNLOCKED) syncNow(false)
+        }
+        if (archive.state == Archive.State.UNLOCKED) (top as? StatusPage)?.inFront(true)
+        refresh()
+    }
+
+    override fun onPause() {
+        super.onPause()
+        (top as? StatusPage)?.inFront(false)
+        leftAt = SystemClock.elapsedRealtime()
+        ui.postDelayed(expire, prefs.lockPage * 60_000L)
+    }
+
+    // With a split screen the app can be paused and still visible: here only being visible counts.
+    override fun onStart() {
+        super.onStart()
+        (top as? DeskPage)?.session?.inFront = true
+    }
+
+    override fun onStop() {
+        (top as? DeskPage)?.session?.inFront = false
+        super.onStop()
+    }
+
+    override fun onDestroy() {
+        ui.removeCallbacksAndMessages(null)
+        for (x in openSessions) x.close()
+        questions.toList().forEach { it.outcome(null) }
+        Vpn.stopAll()
+        KeepAlive.set(applicationContext, 0)
+        queue.shutdown()
+        super.onDestroy()
+    }
+}
+
+/** The screen of an open thing. */
+interface SessionPage {
+    val session: OpenSession
+}
+
+private var listening = false
+
+/** A network's addresses and DNS, as the engine wants them. Those valid only on the cable (fe80::) are no use. */
+internal fun networkLines(p: android.net.LinkProperties?): String {
+    if (p == null) return ""
+    fun bare(a: java.net.InetAddress) = a.hostAddress!!.substringBefore('%')
+    return (p.linkAddresses
+            .filter { !it.address.isLinkLocalAddress && !it.address.isLoopbackAddress }
+            .map { "address=${bare(it.address)}/${it.prefixLength}" } +
+            p.dnsServers.filter { !it.isLinkLocalAddress }.map { "dns=${bare(it)}" })
+        .joinToString("") { it + "\n" }
 }

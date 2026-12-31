@@ -1,7 +1,8 @@
 #!/bin/bash
-# Compila OpenVPN per il telefono (arm64) e per provarlo su questo PC. Uso: android/vpn/openvpn.sh [cartella di lavoro]
-# Escono android/strumenti/libopenvpn.so e <cartella>/linux/openvpn. OpenVPN resta un programma a parte, senza modifiche:
-# si toglie solo libcap-ng, che serve con --user e sul telefono non esiste.
+# Builds OpenVPN for the phone (arm64) and to test it on this PC. Usage: android/vpn/openvpn.sh [work folder]
+# Out come android/strumenti/libopenvpn.so and <folder>/linux/openvpn.
+# OpenVPN stays a separate program, unmodified: only libcap-ng is removed, which serves --user and doesn't exist on the
+# phone.
 set -euo pipefail
 Q=$(cd "$(dirname "$0")" && pwd); W=${1:-$HOME/.cache/plancia-ovpn}; mkdir -p "$W/giu"; cd "$W"
 prendi() { [ -f "giu/$3" ] || curl -fsSL -o "giu/$3" "$2"; echo "$1  giu/$3" | sha256sum -c --quiet; }
@@ -9,7 +10,7 @@ prendi 0584613ade97a5ab67bf3e7b99feaaf6a70d50f8a2600a66cc32ed2458d64d63 https://
 prendi 809c73022dfbda5dc7c6c6908cb838d59cbbace61c02f4e6b5cbf0b3c456ca03 https://github.com/openssl/openssl/releases/download/openssl-3.5.10/openssl-3.5.10.tar.gz openssl-3.5.10.tar.gz
 prendi c0f892943208266f9b6543b3ae308fab6284c5c90e627931446fb49b4221a072 https://www.oberhumer.com/opensource/lzo/download/lzo-2.10.tar.gz lzo-2.10.tar.gz
 prendi 537512904744b35e232912055ccf8ec66d768639ff3abe5788d90d792ec5f48b https://github.com/lz4/lz4/releases/download/v1.10.0/lz4-1.10.0.tar.gz lz4-1.10.0.tar.gz
-# Compilatore di Google: dell'archivio (740 MB) serve solo la parte per arm64.
+# Google's compiler: of the archive (740 MB) only the part for arm64 is needed.
 N=$HOME/.cache/plancia-ndk/ndk
 if [ ! -x "$N/bin/clang" ]; then
   curl -fsSL -o giu/ndk.zip https://dl.google.com/android/repository/android-ndk-r30-linux.zip; echo "753611f410d002cfcd3f3dc2ef49aad532089d3180b436c060a90bf0fcb64df2  giu/ndk.zip" | sha256sum -c --quiet
@@ -30,6 +31,7 @@ fai() (
 )
 for x in linux android; do fai $x > "$W/$x.log" 2>&1 || { tail -30 "$W/$x.log"; exit 1; }; rm -rf "$W/$x"/*/ ; done
 cp android/openvpn "$Q/../strumenti/libopenvpn.so"; ls -l "$Q/../strumenti/libopenvpn.so" linux/openvpn
-# I sorgenti da pubblicare accanto all'app: tutto ciò che sta dentro libopenvpn.so, OpenSSL compreso. Lo chiede l'eccezione alla GPL che permette di usarla con OpenVPN.
+# The sources to publish next to the app: everything inside libopenvpn.so, OpenSSL included. The exception to the GPL
+# that allows using it with OpenVPN asks for it.
 S=$Q/../strumenti/sorgenti-openvpn.tar.gz
 tar czf "$S" --owner=0 --group=0 --numeric-owner -C "$W/giu" openvpn-2.7.10.tar.gz openssl-3.5.10.tar.gz lzo-2.10.tar.gz lz4-1.10.0.tar.gz -C "$Q" openvpn.sh ndk.py; ls -l "$S"
