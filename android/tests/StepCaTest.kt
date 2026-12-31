@@ -520,6 +520,8 @@ class StepCaTest : TestConnections("stepCa") {
                 "s",
                 browse {
                     assertTrue(it, "redirect_uri=http%3A%2F%2Flocalhost%3A$at" in it)
+                    // First the question has to be back on the screen: the lock cancels it.
+                    Thread.sleep(1000)
                     a.archive.lock()
                     Thread.sleep(1000)
                     curl(it)

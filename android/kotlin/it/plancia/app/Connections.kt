@@ -97,11 +97,10 @@ class Connections(val m: MainActivity) {
         return on
     }
 
-    private fun write(o: JSONObject) =
-        m.runOnUiThread {
-            if (m.archive.state == Archive.State.UNLOCKED)
-                m.archive.put(o.put("updatedAt", 0)) { e -> if (e != null) m.tell(e) }
-        }
+    private fun write(o: JSONObject) = m.runOnUiThread {
+        if (m.archive.state == Archive.State.UNLOCKED)
+            m.archive.put(o.put("updatedAt", 0)) { e -> if (e != null) m.tell(e) }
+    }
 
     fun remember(s: JSONObject, now: String) =
         write(JSONObject().put("id", Identity.keyOf(s)).put("type", "hostkey").put("fingerprint", now))

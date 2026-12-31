@@ -219,7 +219,9 @@ class EditPage(m: MainActivity, before: JSONObject?) : Page(m) {
                 choice(
                     "VPN",
                     listOf("" to if (vpn.isEmpty()) T.r("Nessuna (si importano dal PC)") else T.r("Nessuna")) +
-                        vpn.map { it.id to "${it.name} (${vpnKind(it.kind)})" },
+                        vpn.map {
+                            it.id to "${it.name} (${vpnKind(it.kind)})"
+                        },
                     f.s("vpnId"),
                     if (f.s("vpnId").isEmpty()) null
                     else if (ssh || e("rdp")) T.r("Plancia l'accende solo se serve e la spegne da sola")

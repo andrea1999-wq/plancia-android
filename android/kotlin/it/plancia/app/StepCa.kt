@@ -32,7 +32,7 @@ class StepCa(private val r: Connections) {
     /** What is known for a key. If the entry is no longer the same, perhaps changed on the PC, it starts again. */
     @Synchronized
     private fun <R> known(k: JSONObject, perform: (Got) -> R): R {
-        val from = "${k.opt("stepCa")}\n${k.s("privateKey")}"
+        val from = Ssh.fingerprint("${k.opt("stepCa")}\n${k.s("privateKey")}".toByteArray())
         var g = got[k.id]
         if (g?.from != from) {
             g?.jwk?.second?.wipe()
