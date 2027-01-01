@@ -43,8 +43,10 @@ class RemoteFolder(
 
     private var worker = Executors.newSingleThreadExecutor()
     @Volatile private var f: Files? = null
+    /** Its way, already while it connects. */
+    @Volatile private var way: Way? = null
     @Volatile private var halt = false
-    private var round = 0
+    @Volatile private var round = 0
     override val name
         get() = s.name
 
@@ -100,12 +102,18 @@ class RemoteFolder(
                             }
                         }
                     }
+                if (g != round) throw Way.Trouble(T.r("Annullato"))
                 m.connections.markAlive(this)
+                fun road() =
+                    Way(prompts, r.hops, r.vpn).also {
+                        way = it
+                        if (g != round) it.close()
+                    }
                 val x =
                     when (s.kind) {
                         "ftp" ->
                             Ftp(
-                                Way(prompts, r.hops, r.vpn),
+                                road(),
                                 s.name,
                                 s.host,
                                 s.port,
@@ -115,7 +123,7 @@ class RemoteFolder(
                             )
                         "s3" ->
                             S3(
-                                Way(prompts, r.hops, r.vpn),
+                                road(),
                                 s.host,
                                 s.port,
                                 s.s("tls") == "none",
@@ -131,8 +139,7 @@ class RemoteFolder(
                     x.close()
                     throw Way.Trouble(T.r("Annullato"))
                 }
-                m.askNotifications()
-                x.home()
+                x.home().also { m.askNotifications() }
             },
             ::connectionLost,
         ) { home ->
@@ -284,8 +291,15 @@ class RemoteFolder(
         worker.shutdown()
         m.connections.markDead(this)
         val x = f
+        val w = way
         f = null
-        if (x != null) Thread { x.close() }.start()
+        way = null
+        if (x != null || w != null)
+            Thread {
+                x?.close()
+                w?.close()
+            }
+                .start()
         doing = ""
         job = null
     }

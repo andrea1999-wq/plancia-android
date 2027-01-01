@@ -20,6 +20,11 @@ public final class Vpn {
         public String id = "", name = "", conf = "", user = "", password = "";
         public boolean wireguard, headscale, always, dns;
 
+        /** As it was when the connection started: afterwards the phone may have gone over to another vault. */
+        final String place = home;
+
+        final int round = Vpn.round;
+
         /** Headscale: is the page on its own server? */
         public java.util.function.Predicate<String> own = u -> false;
 
@@ -44,7 +49,10 @@ public final class Vpn {
     /** The official OpenVPN program, started by the engine, and the private folder they talk through. */
     public static volatile String openvpn = "", dir = "";
 
-    /** Headscale's engine (headscale/main.go) and the folder that stays: this phone's encrypted identity is there. */
+    /**
+     * Headscale's engine (headscale/main.go) and the folder that stays: this phone's encrypted identity is there. Each
+     * vault has its own.
+     */
     public static volatile String mesh = "", home = "";
 
     /** "address=" and "dns=" lines of the current network: on Android a program can't read them by itself. */
@@ -57,6 +65,9 @@ public final class Vpn {
     public static volatile int linger = 30;
 
     private static final Map<String, Vpn> LIVE = new HashMap<>();
+
+    /** Changes when all are turned off: whoever was still starting one must not leave it on. */
+    private static volatile int round;
 
     /** One start at a time per profile; the other VPNs don't wait for whoever is typing a password. */
     private static final Map<String, Turn> TURN = new HashMap<>();
@@ -100,6 +111,7 @@ public final class Vpn {
     }
 
     static Vpn acquire(Profile p, Ssh.Ui ui) throws IOException {
+        if (p.round != round) throw new Way.Trouble(T.r("Annullato"));
         String k = p.key();
         Turn t;
         synchronized (TURN) {
@@ -112,10 +124,14 @@ public final class Vpn {
                 if (v != null) return v;
                 v = new Vpn(p, ui);
                 synchronized (LIVE) {
-                    v.uses = 1;
-                    LIVE.put(k, v);
+                    if (p.round == round) {
+                        v.uses = 1;
+                        LIVE.put(k, v);
+                        return v;
+                    }
                 }
-                return v;
+                v.engine.destroy();
+                throw new Way.Trouble(T.r("Annullato"));
             }
         } finally {
             synchronized (TURN) {
@@ -160,8 +176,20 @@ public final class Vpn {
         });
     }
 
+    /** Is anyone using one, or about to? */
+    static boolean busy() {
+        synchronized (TURN) {
+            if (!TURN.isEmpty()) return true;
+        }
+        synchronized (LIVE) {
+            for (Vpn v : LIVE.values()) if (v.uses > 0) return true;
+            return false;
+        }
+    }
+
     static void stopAll() {
         synchronized (LIVE) {
+            round++;
             LIVE.clear();
         }
         synchronized (ALL) {
@@ -330,8 +358,10 @@ public final class Vpn {
                                     },
                                     600,
                                     TimeUnit.SECONDS);
-                    if (w.length > 1 && w[1].matches("https?://.+") && allowed(ui, w[1]))
-                        browse.accept(w[1]);
+                    if (w.length > 1
+                            && w[1].matches("https?://.+")
+                            && allowed(ui, w[1])
+                            && p.round == round) browse.accept(w[1]);
                 }
                 if (w[0].equals("errore") && w.length > 1)
                     throw bad(
@@ -390,7 +420,7 @@ public final class Vpn {
         if (p.headscale)
             try {
                 c.append("dir=")
-                        .append(home)
+                        .append(p.place)
                         .append("/headscale-")
                         .append(p.id.replaceAll("[^A-Za-z0-9-]", ""))
                         .append('\n')
@@ -431,6 +461,10 @@ public final class Vpn {
         }
         ALL.removeIf(x -> !x.isAlive());
         ALL.add(engine);
+        if (p.round != round) {
+            engine.destroy();
+            throw new Way.Trouble(T.r("Annullato"));
+        }
         // OpenVPN keeps its own time and stops while the user is typing.
         ScheduledFuture<?> guard =
                 p.wireguard ? LATER.schedule(engine::destroy, 10, TimeUnit.SECONDS) : null;

@@ -14,6 +14,7 @@ import java.io.*;
 import java.nio.charset.StandardCharsets;
 import java.security.KeyStore;
 import java.util.*;
+import java.util.function.Supplier;
 
 import javax.crypto.*;
 import javax.crypto.spec.GCMParameterSpec;
@@ -30,14 +31,18 @@ final class Finger {
         void go(byte[] value, String error);
     }
 
-    private static final String ALIAS = "impronta";
     private static final long MONTH = 30L * 86_400_000;
     private final Activity app;
     private final File file;
+    private final String alias;
+    private final Supplier<String> who;
 
-    Finger(Activity a) {
+    /** Each vault has a file and a key of its own. `who` = its name, null if there is only one. */
+    Finger(Activity a, File f, String k, Supplier<String> w) {
         app = a;
-        file = new File(a.getFilesDir(), "impronta.json");
+        file = f;
+        alias = k;
+        who = w;
     }
 
     static boolean here() {
@@ -110,7 +115,7 @@ final class Finger {
         try {
             KeyStore k = KeyStore.getInstance("AndroidKeyStore");
             k.load(null);
-            k.deleteEntry(ALIAS);
+            k.deleteEntry(alias);
         } catch (Exception e) {
             /* without the file that key opens nothing */
         }
@@ -163,10 +168,10 @@ final class Finger {
      * Better a separate security chip (StrongBox); many phones don't have one and the processor's protected area
      * remains.
      */
-    private static SecretKey make(KeyGenerator g) throws java.security.GeneralSecurityException {
+    private SecretKey make(KeyGenerator g) throws java.security.GeneralSecurityException {
         KeyGenParameterSpec.Builder b =
                 new KeyGenParameterSpec.Builder(
-                                ALIAS,
+                                alias,
                                 KeyProperties.PURPOSE_ENCRYPT | KeyProperties.PURPOSE_DECRYPT)
                         .setKeySize(256)
                         .setBlockModes(KeyProperties.BLOCK_MODE_GCM)
@@ -192,7 +197,7 @@ final class Finger {
             }
             KeyStore k = KeyStore.getInstance("AndroidKeyStore");
             k.load(null);
-            SecretKey key = (SecretKey) k.getKey(ALIAS, null);
+            SecretKey key = (SecretKey) k.getKey(alias, null);
             if (key == null) throw new KeyPermanentlyInvalidatedException();
             Cipher c = Cipher.getInstance("AES/GCM/NoPadding");
             c.init(
@@ -203,7 +208,7 @@ final class Finger {
             ask(
                     c,
                     T.r("Sblocca Plancia"),
-                    null,
+                    who.get(),
                     T.r("Usa la password"),
                     d,
                     () -> {

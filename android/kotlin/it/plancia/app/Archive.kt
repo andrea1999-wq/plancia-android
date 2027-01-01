@@ -11,6 +11,9 @@ interface Storage {
 
     fun readDrive(): String
 
+    /** Refuses what was read from the drive if it is another vault's. */
+    fun check(t: String) {}
+
     fun writeDrive(t: String)
 }
 
@@ -72,11 +75,14 @@ class Archive(
     @Volatile var mayOffer = true
     /** What else has to be forgotten with the lock. */
     @Volatile var onLock: () -> Unit = {}
+    /** It opened: off the main thread. */
+    @Volatile var onOpen: () -> Unit = {}
     @Volatile private var items: List<JSONObject> = emptyList()
     @Volatile private var key: VaultKey? = null
     @Volatile private var text: String? = null
     /** Changes at every lock and unlock: a job started earlier must not touch the present vault. */
     @Volatile private var epoch = 0
+    private var over = false
     private val mutex = Any()
 
     fun checkFingerprint() {
@@ -99,11 +105,13 @@ class Archive(
     // The password only serves to derive the key: it is never kept here, and whoever read it erases it.
     private fun enter(v: List<JSONObject>, u: VaultKey) {
         synchronized(mutex) {
+            if (over) throw Exception(T.r("Annullato"))
             epoch++
             items = v
             keep(u)
             state = State.UNLOCKED
         }
+        onOpen()
         onChange()
     }
 
@@ -185,6 +193,7 @@ class Archive(
     /** First start: the file chosen on the drive becomes the phone's one too. */
     fun adopt(pw: ByteArray) {
         val f = storage.readDrive()
+        storage.check(f)
         using(Motore.derive(pw, Motore.kdf(f))) { u ->
             val v = Motore.open(f, u)
             save(v, u)
@@ -199,6 +208,7 @@ class Archive(
     fun relink(pw: ByteArray) {
         val e = epoch
         val f = storage.readDrive()
+        storage.check(f)
         using(Motore.derive(pw, Motore.kdf(f))) { u ->
             val there = Motore.open(f, u)
             if (e != epoch || state != State.UNLOCKED) return
@@ -224,6 +234,12 @@ class Archive(
         onLock()
         checkFingerprint()
         onChange()
+    }
+
+    /** Another vault takes its place: a job still under way must not open this one again. */
+    fun close() {
+        synchronized(mutex) { over = true }
+        lock()
     }
 
     // ---------- changes ----------

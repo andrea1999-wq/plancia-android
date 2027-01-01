@@ -33,6 +33,7 @@ class Preferences(c: Context) {
         get() = p.getBoolean("schermate", false)
         set(s) = p.edit().putBoolean("schermate", s).apply()
 
+    /** The first vault's file on the drive. That of the others is in the list, see `Vaults`. */
     var uri
         get() = p.getString("uri", "")!!
         set(s) = p.edit().putString("uri", s).apply()
@@ -88,24 +89,17 @@ fun ContentResolver.column(u: Uri, c: String): String? =
     }
 
 /** The vault on the phone and the one chosen on the drive, any of those Android can open. */
-class Disk(private val c: Context, private val p: Preferences) : Storage {
-    private val f = File(c.filesDir, "archivio.plancia")
+class Disk(private val c: Context, private val vaults: Vaults, private val vault: Vault) : Storage {
+    override fun read() = if (vault.file.exists()) readAll(FileInputStream(vault.file)) else null
 
-    override fun read() = if (f.exists()) readAll(FileInputStream(f)) else null
+    override fun save(t: String) = vaults.save(vault, t)
 
-    override fun save(t: String) {
-        val x = File(c.filesDir, "archivio.tmp")
-        FileOutputStream(x).use {
-            it.write(t.toByteArray())
-            it.fd.sync()
-        }
-        if (!x.renameTo(f)) throw IOException(T.r("Salvataggio non riuscito"))
-    }
+    override fun readDrive() = vaults.readDrive(vault.uri)
 
-    override fun readDrive() = readAll(c.contentResolver.openInputStream(Uri.parse(p.uri)))
+    override fun check(t: String) = vaults.free(vault, vault.uri, t)
 
     override fun writeDrive(t: String) {
-        val u = Uri.parse(p.uri)
+        val u = Uri.parse(vault.uri)
         val r = c.contentResolver
         val o =
             try {
@@ -120,23 +114,31 @@ class Disk(private val c: Context, private val p: Preferences) : Storage {
         }
     }
 
-    /** Keeps the permission on the chosen file after a restart too. Returns the name. */
-    fun picked(u: Uri): String {
+    /**
+     * Keeps the permission on the chosen file after a restart too. If the file is another vault's nothing changes. What
+     * can't be read now is looked at before it is used.
+     */
+    fun picked(u: Uri) {
         val read = Intent.FLAG_GRANT_READ_URI_PERMISSION
         try {
             c.contentResolver.takePersistableUriPermission(u, read or Intent.FLAG_GRANT_WRITE_URI_PERMISSION)
         } catch (e: SecurityException) {
             c.contentResolver.takePersistableUriPermission(u, read)
         }
-        p.uri = u.toString()
-        p.fileName = c.contentResolver.column(u, OpenableColumns.DISPLAY_NAME) ?: "archivio"
-        return p.fileName
+        val uri = u.toString()
+        try {
+            vaults.free(vault, uri, runCatching { vaults.readDrive(uri) }.getOrNull())
+            vaults.link(vault, uri, c.contentResolver.column(u, OpenableColumns.DISPLAY_NAME) ?: "archivio")
+        } catch (e: Exception) {
+            vaults.letGo(uri)
+            throw e
+        }
     }
 }
 
 /** The fingerprint windows answer later: here one waits, because the vault works on its own thread. */
-class FingerprintSensor(a: Activity) : Fingerprints {
-    private val f = if (Finger.here()) Finger(a) else null
+class FingerprintSensor(a: Activity, v: Vault, who: () -> String?) : Fingerprints {
+    private val f = if (Finger.here()) Finger(a, v.print, v.alias, who) else null
 
     /** Why it can't be used. Empty = it can. */
     fun missing() = f?.missing() ?: "vecchio"

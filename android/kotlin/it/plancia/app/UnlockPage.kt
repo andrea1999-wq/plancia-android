@@ -7,6 +7,7 @@ import android.widget.*
 class UnlockPage(m: MainActivity) : Page(m) {
     private val a = m.archive
     private val create = a.state == Archive.State.NEW
+    private val several = m.vaults.several || m.vault.isNew
     private var doing = false
     private var picked = false
     private val pw: EditText =
@@ -46,12 +47,20 @@ class UnlockPage(m: MainActivity) : Page(m) {
             }
         }
     }
+    /** Another vault can only be opened from here: this one is locked, and so it stays. */
+    private val folderButton =
+        v.iconButton("folder", T.r("Altri archivi"), side = 18) { if (!doing) m.chooseVault() }
+            .apply { if (m.vault.isNew || create && !several) visibility = View.GONE }
     override val view: View =
         ScrollView(m).apply {
             isFillViewport = true
             setBackgroundColor(Colors.BACKGROUND)
             val says =
-                if (create)
+                if (m.vault.isNew)
+                    T.r(
+                        "Scrivi la password principale di questo archivio, poi scegli il suo file archivio.plancia nel tuo drive."
+                    )
+                else if (create)
                     T.r(
                         "Scrivi la password principale del PC, poi scegli il tuo drive (Google Drive, OneDrive, Dropbox, kDrive…) e il file archivio.plancia."
                     )
@@ -59,12 +68,7 @@ class UnlockPage(m: MainActivity) : Page(m) {
                 else T.r("Scrivi la password principale.")
             val d =
                 v.column(
-                    v.label(
-                            if (create) T.r("I tuoi server, anche qui") else T.r("Plancia è bloccata"),
-                            25,
-                            strong = true,
-                        )
-                        .apply { gravity = Gravity.CENTER },
+                    heading(),
                     v.label(says, 16, Colors.MUTED).apply { gravity = Gravity.CENTER },
                     pw,
                     error,
@@ -73,6 +77,7 @@ class UnlockPage(m: MainActivity) : Page(m) {
                     note,
                     spacing = 14,
                 )
+            if (m.vault.isNew) d.addView(v.button(T.r("Annulla")) { m.dropVault() }, v.wide())
             d.addView(
                 languageButton,
                 LinearLayout.LayoutParams(-2, -2).apply {
@@ -92,17 +97,53 @@ class UnlockPage(m: MainActivity) : Page(m) {
             addView(
                 FrameLayout(m).apply {
                     setPadding(v.dp(24), v.dp(24), v.dp(24), v.dp(24))
+                    clipToPadding = false
                     addView(
                         d,
                         FrameLayout.LayoutParams(
-                            minOf(v.dp(360), resources.displayMetrics.widthPixels - v.dp(48)),
-                            -2,
-                            Gravity.CENTER,
-                        ),
+                                minOf(v.dp(360), resources.displayMetrics.widthPixels - v.dp(48)),
+                                -2,
+                                Gravity.CENTER,
+                            )
+                            // With large letters the folder comes after the rest, not on top of it.
+                            .apply { if (folderButton.visibility == View.VISIBLE) bottomMargin = v.dp(36) },
+                    )
+                    addView(
+                        folderButton,
+                        FrameLayout.LayoutParams(v.dp(44), v.dp(44), Gravity.BOTTOM or Gravity.END).apply {
+                            setMargins(0, 0, -v.dp(12), -v.dp(12))
+                        },
                     )
                 }
             )
         }
+
+    /** With several vaults, which one it is. */
+    private fun heading(): View {
+        val x = m.vault
+        val t =
+            v.label(
+                when {
+                    !several && create -> T.r("I tuoi server, anche qui")
+                    !several -> T.r("Plancia è bloccata")
+                    create -> T.r("Nuovo archivio: {0}", x.name)
+                    else -> T.r("{0} è bloccato", x.name)
+                },
+                25,
+                strong = true,
+            )
+        t.gravity = Gravity.CENTER
+        val spot = if (several) v.spot(x) else null
+        if (spot != null) {
+            t.setCompoundDrawablesWithIntrinsicBounds(spot, null, null, null)
+            t.compoundDrawablePadding = v.dp(10)
+        }
+        // As wide as its words: the colour stays next to them.
+        return v.column().apply {
+            gravity = Gravity.CENTER_HORIZONTAL
+            addView(t, LinearLayout.LayoutParams(-2, -2))
+        }
+    }
 
     private fun refreshButtons() {
         v.setEnabled(enterButton, !doing && pw.text.isNotEmpty())
@@ -144,15 +185,17 @@ class UnlockPage(m: MainActivity) : Page(m) {
         }
         if (!create) return attempt(a::unlock, ::showError)
         fun adopt() {
+            doing = false
             if (pw.text.isNotEmpty())
                 attempt(a::adopt) {
                     picked = false
                     showError(it)
                 }
+            else refreshButtons()
         }
-        if (picked && m.prefs.uri.isNotEmpty()) adopt()
+        if (picked && m.vault.uri.isNotEmpty()) adopt()
         else
-            m.chooseFile {
+            m.chooseFile(::begin, ::showError) {
                 picked = true
                 adopt()
             }

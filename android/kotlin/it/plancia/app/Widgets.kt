@@ -9,7 +9,7 @@ import android.text.*
 import android.view.*
 import android.view.inputmethod.EditorInfo
 import android.widget.*
-import kotlin.math.roundToInt
+import kotlin.math.*
 
 /** The same colours as the PC version. */
 object Colors {
@@ -41,13 +41,32 @@ object Colors {
             "rosa" to 0xFFDC4F9B,
         )
 
+    val names
+        get() = GROUPS.keys
+
+    fun named(c: String) = GROUPS[c]?.toInt()
+
+    /** For those who use a screen reader. */
+    fun says(c: String) =
+        when (c) {
+            "rosso" -> T.r("Rosso")
+            "arancio" -> T.r("Arancio")
+            "giallo" -> T.r("Giallo")
+            "verde" -> T.r("Verde")
+            "acqua" -> T.r("Acqua")
+            "blu" -> T.r("Blu")
+            "viola" -> T.r("Viola")
+            "rosa" -> T.r("Rosa")
+            else -> T.r("Nessuno")
+        }
+
     /** A group's tint: its own or that of the group that contains it. */
     fun group(a: Archive, folder: String): Int? {
         val m = a.allOf("gruppo").associate { it.s("path") to it.s("color") }
         var p = folder
         while (p.isNotEmpty()) {
-            GROUPS[m[p]]?.let {
-                return it.toInt()
+            named(m[p] ?: "")?.let {
+                return it
             }
             p = p.substringBeforeLast('/', "")
         }
@@ -209,6 +228,45 @@ class Widgets(val c: Context) {
             background = rounded(hue, 99)
             layoutParams = square(side)
         }
+
+    /** The colours of the groups, and none, to choose from: in rows of equal length that fit in `wide` pixels. */
+    fun hues(value: String, wide: Int, pick: (String) -> Unit): View {
+        val all = HashMap<String, ImageView>()
+        fun mark(now: String) = all.forEach { (k, x) ->
+            x.isSelected = k == now
+            x.setImageDrawable(
+                LayerDrawable(
+                        arrayOf(
+                            rounded(0, 99, if (k == now) Colors.TEXT else 0),
+                            rounded(Colors.named(k) ?: 0, 99, if (k.isEmpty()) Colors.MUTED else 0),
+                        )
+                    )
+                    .apply {
+                        setLayerSize(0, dp(36), dp(36))
+                        setLayerInset(1, dp(5), dp(5), dp(5), dp(5))
+                    }
+            )
+        }
+        val l =
+            (listOf("") + Colors.names).map { k ->
+                ImageView(c).apply {
+                    scaleType = ImageView.ScaleType.CENTER
+                    contentDescription = Colors.says(k)
+                    background = ripple(null, 99)
+                    layoutParams = square(44)
+                    click(this) {
+                        mark(k)
+                        pick(k)
+                    }
+                    all[k] = this
+                }
+            }
+        mark(value)
+        val rows = ceil(l.size / max(1f, floor(wide / dp(44).toFloat()))).toInt()
+        return column().apply {
+            for (r in l.chunked(ceil(l.size / rows.toFloat()).toInt())) addView(row(*r.toTypedArray()), wide())
+        }
+    }
 
     // ---------- forms ----------
     enum class InputKind {

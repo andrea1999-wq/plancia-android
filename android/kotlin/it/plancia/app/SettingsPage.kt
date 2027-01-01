@@ -103,8 +103,8 @@ class SettingsPage(m: MainActivity) : Page(m) {
                     )
                     .apply {
                         layoutParams = v.fillRest()
-                        if (m.prefs.fileName.isNotEmpty())
-                            addView(v.label(m.prefs.fileName, 13, Colors.MUTED, rows = 1))
+                        if (m.vault.fileName.isNotEmpty())
+                            addView(v.label(m.vault.fileName, 13, Colors.MUTED, rows = 1))
                     },
             )
         )
@@ -116,6 +116,11 @@ class SettingsPage(m: MainActivity) : Page(m) {
                 spacing = 10,
             )
         )
+        if (m.vaults.several) {
+            head(T.r("Archivi"))
+            for (x in m.vaults.all) up(vaultRow(x))
+            up(v.label(T.r("Per cambiare archivio blocca Plancia e tocca la cartella in basso."), 13, Colors.MUTED))
+        }
         head(T.r("Aspetto"))
         val languages = m.languages
         val l = languages.indexOfFirst { it.first == m.prefs.language }
@@ -183,6 +188,22 @@ class SettingsPage(m: MainActivity) : Page(m) {
             }
         )
     }
+
+    private fun vaultRow(x: Vault) =
+        settingRow(
+            v.dot(Colors.named(x.color) ?: 0),
+            v.column(
+                    v.label(x.name, 16, rows = 1),
+                    v.label(
+                        if (x.id == m.vault.id) T.r("Aperto adesso") else T.r("Chiuso"),
+                        13,
+                        Colors.MUTED,
+                        rows = 1,
+                    ),
+                )
+                .apply { layoutParams = v.fillRest() },
+            v.iconButton("edit", T.r("Modifica {0}", x.name), side = 17) { m.editVault(x) { refresh() } },
+        )
 
     private fun setFontSize(n: Int) {
         m.prefs.fontSize = n

@@ -31,6 +31,8 @@ class ServerList(m: MainActivity) : Page(m) {
     private val cloud = v.iconButton("cloud", T.r("Sincronizza")) { m.syncNow(true) }
     private val notice = FrameLayout(m)
     private var shown = ""
+    private val name = v.label("Plancia", 20, strong = true, rows = 1)
+    private val hue = v.dot(0)
     private val searchBox =
         v.field(placeholder = T.r("Cerca un server"), fill = Colors.CARD) {
                 search = it
@@ -84,7 +86,7 @@ class ServerList(m: MainActivity) : Page(m) {
             val head =
                 v.header(
                     v.figure(Logo(v.dp(28)), 28),
-                    v.label("Plancia", 20, strong = true).apply { layoutParams = v.fillRest() },
+                    v.row(hue, name, spacing = 9).apply { layoutParams = v.fillRest() },
                     cloud,
                     v.iconButton("gear", T.r("Impostazioni")) { m.go(SettingsPage(m)) },
                     v.iconButton("lock", T.r("Blocca")) { a.lock(true) },
@@ -191,6 +193,10 @@ class ServerList(m: MainActivity) : Page(m) {
     }
 
     override fun refresh() {
+        name.text = if (m.vaults.several) m.vault.name else "Plancia"
+        val c = if (m.vaults.several) Colors.named(m.vault.color) else null
+        hue.visibility = if (c == null) View.GONE else View.VISIBLE
+        c?.let { hue.background = v.rounded(it, 99) }
         val s = a.sync
         val good = s == Archive.Sync.OK || s == Archive.Sync.WORKING
         cloud.setImageDrawable(

@@ -8,6 +8,9 @@ import org.json.JSONObject
  */
 class Connections(val m: MainActivity) {
     private val alive = HashSet<Any>()
+    /** Connections without a screen, for a single command. */
+    private val brief = HashSet<Ssh>()
+    private var over = false
     val stepCa = StepCa(this)
 
     /** While one is alive, a service keeps the app running in the background too. */
@@ -20,8 +23,31 @@ class Connections(val m: MainActivity) {
         if (synchronized(alive) { alive.remove(x) }) count()
     }
 
+    /** Whoever is late after the window has gone must not count for the next one. */
     private fun count() {
-        m.runOnUiThread { KeepAlive.set(m.applicationContext, synchronized(alive) { alive.size }) }
+        m.runOnUiThread {
+            if (!m.isDestroyed) KeepAlive.set(m.applicationContext, synchronized(alive) { alive.size })
+        }
+    }
+
+    /** Is anything connected or about to be? */
+    val busy
+        get() =
+            m.openSessions.isNotEmpty() ||
+                synchronized(alive) { alive.isNotEmpty() } ||
+                synchronized(brief) { brief.isNotEmpty() } ||
+                Vpn.busy()
+
+    /** The window goes, perhaps for another vault: nothing stays connected, not even what is still signing in. */
+    fun end() {
+        synchronized(brief) {
+                over = true
+                brief.toList()
+            }
+            .forEach { Thread { it.close() }.start() }
+        stepCa.forgetAll()
+        Vpn.stopAll()
+        KeepAlive.set(m.applicationContext, 0)
     }
 
     /**
@@ -184,11 +210,16 @@ class Connections(val m: MainActivity) {
     fun runRemote(s: JSONObject, script: String, seconds: Int): Ssh.Out {
         val g = ServerPath.to(m.archive, s)
         val x = Ssh(Prompts(this, s, g), g.vpn)
+        synchronized(brief) {
+            if (over) throw Way.Trouble(T.r("Annullato"))
+            brief.add(x)
+        }
         try {
             x.join(g.hops)
             return x.exec(script, seconds)
         } finally {
             x.close()
+            synchronized(brief) { brief.remove(x) }
         }
     }
 

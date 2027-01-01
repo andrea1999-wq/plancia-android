@@ -102,17 +102,13 @@ public abstract class Files {
     /** Files over SSH. Names are always escaped: for this library "*" and "?" would mean several files at once. */
     public static final class Sftp extends Files {
         private final Ssh ssh;
+        private final List<Ssh.Hop> hops;
         private ChannelSftp c;
 
-        public Sftp(Ssh.Ui ui, List<Ssh.Hop> hops, Vpn.Profile vpn) throws IOException {
+        /** It connects with the first operation: this way it can be closed while it is still signing in. */
+        public Sftp(Ssh.Ui ui, List<Ssh.Hop> hops, Vpn.Profile vpn) {
             ssh = new Ssh(ui, vpn);
-            ssh.join(hops);
-            try {
-                c = ssh.sftp();
-            } catch (IOException e) {
-                ssh.close();
-                throw e;
-            }
+            this.hops = hops;
         }
 
         private static String q(String p) {
@@ -120,7 +116,15 @@ public abstract class Files {
         }
 
         private ChannelSftp c() throws IOException {
-            if (c.isClosed() || !c.isConnected()) {
+            if (c == null) {
+                ssh.join(hops);
+                try {
+                    c = ssh.sftp();
+                } catch (IOException e) {
+                    ssh.close();
+                    throw e;
+                }
+            } else if (c.isClosed() || !c.isConnected()) {
                 if (!ssh.alive()) throw lost();
                 c = ssh.sftp();
             }

@@ -28,6 +28,14 @@ class MainActivity : Activity() {
     lateinit var disk: Disk
         private set
 
+    lateinit var vaults: Vaults
+        private set
+
+    /** The one this window is for. Another one gets another window: what belongs to this one goes with it. */
+    lateinit var vault: Vault
+        private set
+
+    private var next: Vault? = null
     val connections = Connections(this)
     /** Open terminals, files and desktops: they stay connected even with Plancia locked. */
     val openSessions = ArrayList<OpenSession>()
@@ -55,7 +63,6 @@ class MainActivity : Activity() {
         Vpn.dir = cacheDir.path
         Vpn.clean()
         Vpn.mesh = "$lib/libheadscale.so"
-        Vpn.home = noBackupFilesDir.path
         watchNetwork()
         Vpn.browse =
             java.util.function.Consumer { u ->
@@ -69,11 +76,16 @@ class MainActivity : Activity() {
             }
         v = Widgets(this)
         prefs = Preferences(this)
-        disk = Disk(this, prefs)
-        fingerprints = FingerprintSensor(this)
         applyLanguage()
+        vaults = Vaults(this, prefs)
+        vault = b?.getString(ADDING)?.let(vaults::again) ?: vaults.chosen(b?.getString(VAULT))
+        Vpn.home = vault.home.path
+        disk = Disk(this, vaults, vault)
+        fingerprints = FingerprintSensor(this, vault) { if (vaults.several) vault.name else null }
         archive = Archive(disk, fingerprints, queue) { refresh() }
         archive.onLock = connections.stepCa::forgetAll
+        // If this can't be written down, only the vault that opens next time is another one.
+        archive.onOpen = { runCatching { vaults.opened(vault) } }
         Update.say = java.util.function.Consumer { runOnUiThread { tell(it) } }
         below = FrameLayout(this)
         above = FrameLayout(this)
@@ -188,6 +200,8 @@ class MainActivity : Activity() {
             return
         }
         if (lockPage != null || stack.isEmpty()) {
+            // What was open on the lock screen is of no use here. A question already belongs to this side.
+            if (lockPage != null && shownQuestion !is Question) sheet?.invoke()
             lockPage = null
             if (stack.isEmpty()) {
                 stack.add(ServerList(this))
@@ -240,7 +254,7 @@ class MainActivity : Activity() {
     fun goBack() {
         if (sheet != null) return sheet!!.invoke()
         if (lockPage != null) {
-            moveTaskToBack(true)
+            if (vault.isNew) dropVault() else moveTaskToBack(true)
             return
         }
         val p = top ?: return finish()
@@ -298,7 +312,8 @@ class MainActivity : Activity() {
 
     private fun showQuestion() {
         val unlocked = archive.state == Archive.State.UNLOCKED
-        if (!unlocked && shownQuestion != null) {
+        // The sheets of the lock screen, such as the languages, stay.
+        if (!unlocked && shownQuestion is Question) {
             above.removeAllViews()
             shownQuestion = null
             sheet = null
@@ -473,8 +488,12 @@ class MainActivity : Activity() {
         f(if (outcome == RESULT_OK) d else null)
     }
 
-    /** Chooses the vault's file, on any drive. */
-    fun chooseFile(then: () -> Unit) =
+    /** Chooses the vault's file, on any drive. `reading` = chosen, now it is looked at. */
+    fun chooseFile(
+        reading: () -> Unit = {},
+        onError: (Exception) -> Unit = { tell(it.message ?: it.javaClass.simpleName) },
+        then: () -> Unit,
+    ) =
         startSystem(
             Intent(Intent.ACTION_OPEN_DOCUMENT)
                 .addCategory(Intent.CATEGORY_OPENABLE)
@@ -485,7 +504,10 @@ class MainActivity : Activity() {
                         Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION
                 )
         ) { d ->
-            d?.data?.let { u -> onArchive({ disk.picked(u) }) { then() } }
+            d?.data?.let { u ->
+                reading()
+                onArchive({ disk.picked(u) }, onError) { then() }
+            }
         }
 
     fun syncNow(tellUser: Boolean) =
@@ -569,15 +591,54 @@ class MainActivity : Activity() {
         super.onStop()
     }
 
+    /** Nothing stays connected and nothing asks any more. */
+    private fun end() {
+        top?.onLeave()
+        openSessions.forEach { it.close() }
+        openSessions.clear()
+        questions.toList().forEach { it.outcome(null) }
+        questions.clear()
+        connections.end()
+    }
+
     override fun onDestroy() {
         ui.removeCallbacksAndMessages(null)
-        for (x in openSessions) x.close()
-        questions.toList().forEach { it.outcome(null) }
-        connections.stepCa.forgetAll()
-        Vpn.stopAll()
-        KeepAlive.set(applicationContext, 0)
+        end()
         queue.shutdown()
         super.onDestroy()
+    }
+
+    // ---------- another vault ----------
+    override fun onSaveInstanceState(b: Bundle) {
+        super.onSaveInstanceState(b)
+        val v = next ?: vault
+        if (v.isNew) b.putString(ADDING, v.entry.toString()) else b.putString(VAULT, v.id)
+    }
+
+    /**
+     * From the lock screen. First everything of this vault is closed, then the window is made again for the other one:
+     * whatever is still under way has only the old window and the old vault, and finds both closed.
+     */
+    fun goTo(v: Vault) {
+        if (next != null || archive.state == Archive.State.UNLOCKED) return
+        next = v
+        archive.close()
+        vaults.close()
+        end()
+        recreate()
+    }
+
+    /** The one being added isn't wanted any more: back to the one from before. */
+    fun dropVault() {
+        if (next != null || !vault.isNew || archive.state == Archive.State.UNLOCKED) return
+        archive.close()
+        vaults.discard(vault)
+        goTo(vaults.chosen(null))
+    }
+
+    private companion object {
+        const val VAULT = "archivio"
+        const val ADDING = "nuovo"
     }
 }
 

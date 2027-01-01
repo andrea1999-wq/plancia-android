@@ -1,0 +1,1202 @@
+package it.plancia.app
+
+import android.app.Activity
+import android.content.*
+import android.database.MatrixCursor
+import android.net.Uri
+import android.os.*
+import android.provider.OpenableColumns
+import android.view.View
+import android.widget.*
+import java.io.*
+import java.net.*
+import java.security.*
+import java.security.spec.AlgorithmParameterSpec
+import java.util.*
+import java.util.concurrent.*
+import javax.crypto.*
+import javax.crypto.spec.SecretKeySpec
+import org.json.*
+import org.junit.*
+import org.junit.Assert.*
+import org.junit.Assume.assumeTrue
+import org.robolectric.*
+import org.robolectric.annotation.Config
+
+/** A drive like those Android shows: the same file can have two addresses. */
+class TestDrive : ContentProvider() {
+    override fun onCreate() = true
+
+    override fun openFile(u: Uri, mode: String): ParcelFileDescriptor {
+        gate?.await(20, TimeUnit.SECONDS)
+        if (u.lastPathSegment in gone) throw FileNotFoundException("niente rete")
+        if ("w" in mode) writes += u.lastPathSegment!!
+        return ParcelFileDescriptor.open(file(u.lastPathSegment!!), ParcelFileDescriptor.parseMode(mode))
+    }
+
+    override fun query(u: Uri, p: Array<String>?, s: String?, a: Array<String>?, o: String?) =
+        MatrixCursor(arrayOf(OpenableColumns.DISPLAY_NAME)).apply { addRow(arrayOf(u.lastPathSegment)) }
+
+    override fun getType(u: Uri) = null
+
+    override fun insert(u: Uri, v: ContentValues?) = null
+
+    override fun delete(u: Uri, s: String?, a: Array<String>?) = 0
+
+    override fun update(u: Uri, v: ContentValues?, s: String?, a: Array<String>?) = 0
+
+    companion object {
+        /** As long as it is closed, every read and every write waits. */
+        @Volatile var gate: CountDownLatch? = null
+        /** Can't be reached now. */
+        val gone: MutableSet<String> = Collections.synchronizedSet(HashSet())
+        val writes: MutableList<String> = Collections.synchronizedList(ArrayList())
+
+        fun file(n: String) = File(RuntimeEnvironment.getApplication().cacheDir, n)
+
+        fun uri(n: String, road: String = "uno"): Uri = Uri.parse("content://prova.drive/$road/$n")
+    }
+}
+
+/** The security chip, as far as the names of its keys go. */
+class TestKeys : Provider("AndroidKeyStore", 1.0, "") {
+    init {
+        put("KeyStore.AndroidKeyStore", Store::class.java.name)
+        put("KeyGenerator.AES", Maker::class.java.name)
+    }
+
+    class Store : KeyStoreSpi() {
+        override fun engineLoad(s: InputStream?, p: CharArray?) {}
+
+        override fun engineGetKey(a: String, p: CharArray?) = keys[a]
+
+        override fun engineDeleteEntry(a: String) {
+            keys.remove(a)
+        }
+
+        override fun engineAliases() = Collections.enumeration(keys.keys)
+
+        override fun engineContainsAlias(a: String) = keys.containsKey(a)
+
+        override fun engineSize() = keys.size
+
+        override fun engineIsKeyEntry(a: String) = keys.containsKey(a)
+
+        override fun engineIsCertificateEntry(a: String) = false
+
+        override fun engineGetCertificateChain(a: String) = null
+
+        override fun engineGetCertificate(a: String) = null
+
+        override fun engineGetCreationDate(a: String) = null
+
+        override fun engineGetCertificateAlias(c: java.security.cert.Certificate?) = null
+
+        override fun engineSetKeyEntry(
+            a: String,
+            k: java.security.Key,
+            p: CharArray?,
+            c: Array<out java.security.cert.Certificate>?,
+        ) {}
+
+        override fun engineSetKeyEntry(a: String, k: ByteArray, c: Array<out java.security.cert.Certificate>?) {}
+
+        override fun engineSetCertificateEntry(a: String, c: java.security.cert.Certificate?) {}
+
+        override fun engineStore(s: OutputStream?, p: CharArray?) {}
+    }
+
+    class Maker : KeyGeneratorSpi() {
+        private var name = ""
+
+        override fun engineInit(r: SecureRandom?) {}
+
+        override fun engineInit(n: Int, r: SecureRandom?) {}
+
+        override fun engineInit(p: AlgorithmParameterSpec, r: SecureRandom?) {
+            name = (p as android.security.keystore.KeyGenParameterSpec).keystoreAlias
+        }
+
+        override fun engineGenerateKey() = SecretKeySpec(ByteArray(32) { 1 }, "AES").also { keys[name] = it }
+    }
+
+    companion object {
+        val keys = ConcurrentHashMap<String, SecretKey>()
+    }
+}
+
+/** Several vaults on the phone: one is open at a time, and nothing of one gets into another. */
+class VaultsTest : TestConnections("real") {
+    private val all = JSONObject(File(System.getenv("PLANCIA_SERVER")!!).readText())
+    private val app
+        get() = RuntimeEnvironment.getApplication()
+
+    private val files: File
+        get() = app.filesDir
+
+    private val list
+        get() = File(files, "archivi.json")
+
+    private fun idle() = Shadows.shadowOf(Looper.getMainLooper()).idle()
+
+    private fun until(what: String, secs: Int = 20, ready: () -> Boolean) {
+        val end = System.currentTimeMillis() + secs * 1000
+        while (!ready()) {
+            assertTrue("troppo tempo: $what. A schermo: ${seen()}", System.currentTimeMillis() < end)
+            idle()
+            Thread.sleep(5)
+        }
+    }
+
+    private fun seen() =
+        views()
+            .filter { it.isShown }
+            .filterIsInstance<TextView>()
+            .map { it.text.toString() }
+            .filter { it != "" }
+            .toList()
+
+    private fun found(t: String) =
+        views()
+            .filter { it.isShown }
+            .lastOrNull {
+                (it as? TextView)?.text?.toString() == t || it.contentDescription?.toString() == t
+            }
+
+    /** Touches it; afterwards the window can be another one. */
+    private fun tap(t: String) {
+        val x = found(t) ?: throw AssertionError("manca \"$t\": ${seen()}")
+        generateSequence(x) { it.parent as? View }.first { it.hasOnClickListeners() }.performClick()
+        now()
+    }
+
+    /** Waits until the window in front has nothing more to do. Meanwhile it can become another one. */
+    private fun now() {
+        do {
+            idle()
+            a = controller.get()
+            until("pronta") { a.isDestroyed || a.archive.state != Archive.State.LOADING }
+        } while (!done(a))
+        // What was still on its way to the screen.
+        repeat(20) {
+            idle()
+            Thread.sleep(2)
+        }
+    }
+
+    private fun done(x: MainActivity): Boolean {
+        repeat(3) {
+            val f = CompletableFuture<Unit>()
+            try {
+                x.onArchive({}) { f.complete(Unit) }
+            } catch (e: RejectedExecutionException) {
+                return false
+            }
+            until("finito") { f.isDone || x.isDestroyed }
+            if (x.isDestroyed) return false
+        }
+        return true
+    }
+
+    private fun fields() = views().filter { it.isShown }.filterIsInstance<EditText>().toList()
+
+    private fun session(id: String, kind: String = "ssh", vararg more: Pair<String, Any>) =
+        JSONObject()
+            .put("id", id)
+            .put("type", "session")
+            .put("name", id)
+            .put("kind", kind)
+            .put("host", "127.0.0.1")
+            .put("port", all.optInt("ssh", 22))
+            .put("folder", "")
+            .put("user", System.getProperty("user.name"))
+            .put("auth", "key")
+            .put("keyId", "k")
+            .put("updatedAt", 1)
+            .apply { more.forEach { (k, v) -> put(k, v) } }
+
+    private val key
+        get() =
+            JSONObject()
+                .put("id", "k")
+                .put("type", "key")
+                .put("name", "Chiave")
+                .put("privateKey", all.optString("key", "PRIVATE KEY"))
+                .put("updatedAt", 1)
+
+    private fun sealed(pw: String, vararg l: JSONObject) =
+        Motore.seal(l.toList(), Motore.derive(pw.toByteArray(), Motore.newKdf()))
+
+    private fun held() = app.contentResolver.persistedUriPermissions.map { it.uri.toString() }.toSet()
+
+    /** Everything there is on the phone, without what Android itself keeps. */
+    private fun kept() = files.walk().filter { it.isFile }.map { it.relativeTo(files).path }.toSet()
+
+    private fun names(x: MainActivity = a) = x.archive.allOf("session").map { it.id }.toSet()
+
+    /** The first vault has its file on this drive, as after choosing it. */
+    @Before
+    fun prepare() {
+        TestDrive.gate = null
+        TestDrive.gone.clear()
+        TestDrive.writes.clear()
+        TestKeys.keys.clear()
+        Security.removeProvider("AndroidKeyStore")
+        Security.addProvider(TestKeys())
+        Robolectric.buildContentProvider(TestDrive::class.java).create("prova.drive")
+        File(files, "archivio.plancia").copyTo(TestDrive.file("casa"))
+        TestDrive.file("ufficio").writeText(sealed("altra", session("lavoro"), key))
+        a.onArchive({ a.disk.picked(TestDrive.uri("casa")) }, { throw AssertionError(it) }) {}
+        settle()
+        put(session("casa"), key)
+        until("sincronizzato") { a.archive.sync == Archive.Sync.OK }
+        // The view of a list has its rows only after a measure.
+        screen()
+    }
+
+    private fun screen() {
+        val m = a.resources.displayMetrics
+        val e = { n: Int -> View.MeasureSpec.makeMeasureSpec(n, View.MeasureSpec.EXACTLY) }
+        a.window.decorView.measure(e(m.widthPixels), e(m.heightPixels))
+        a.window.decorView.layout(0, 0, m.widthPixels, m.heightPixels)
+        idle()
+    }
+
+    @After
+    fun leave() {
+        TestDrive.gate?.countDown()
+        Vpn.stopAll()
+        Security.removeProvider("AndroidKeyStore")
+    }
+
+    // ---------- what a person does ----------
+    private fun choose(u: Uri?) {
+        val i = Shadows.shadowOf(a).nextStartedActivityForResult.intent
+        val code = if (u == null) Activity.RESULT_CANCELED else Activity.RESULT_OK
+        Shadows.shadowOf(a).receiveResult(i, code, u?.let { Intent().setData(it) })
+    }
+
+    private fun lock() {
+        a.archive.lock(true)
+        now()
+    }
+
+    private fun name(name: String, color: String? = null) {
+        lock()
+        tap(T.r("Altri archivi"))
+        tap(T.r("Un altro archivio") + "…")
+        fields().last().setText(name)
+        color?.let(::tap)
+    }
+
+    private fun begin(name: String, color: String? = null) {
+        name(name, color)
+        tap(T.r("Continua"))
+        until("pagina di $name") {
+            a = controller.get()
+            a.vault.name == name && found(T.r("Nuovo archivio: {0}", name)) != null
+        }
+    }
+
+    private fun add(name: String, file: String = "ufficio", pw: String = "altra", color: String? = null) {
+        begin(name, color)
+        adopt(TestDrive.uri(file), pw)
+        until("$name aperto") { a.archive.state == Archive.State.UNLOCKED && found(T.r("Impostazioni")) != null }
+        until("sincronizzato") { a.archive.sync == Archive.Sync.OK }
+    }
+
+    private fun adopt(u: Uri?, pw: String) {
+        fields().last().setText(pw)
+        tap(T.r("Scegli il file"))
+        choose(u)
+        now()
+    }
+
+    private fun goTo(name: String) {
+        lock()
+        tap("Altri archivi")
+        tap(name)
+    }
+
+    private fun enter(pw: String) {
+        fields().last().setText(pw)
+        tap("Sblocca")
+        until("aperto") { a.archive.state == Archive.State.UNLOCKED && found("Impostazioni") != null }
+        until("sincronizzato") { a.archive.sync != Archive.Sync.WORKING }
+    }
+
+    /** The app closed and started again. */
+    private fun restart() {
+        a.finish()
+        idle()
+        controller = Robolectric.buildActivity(MainActivity::class.java).setup()
+        now()
+    }
+
+    // ---------- one vault ----------
+    /** Whoever has one vault has the files and the screens of before. */
+    @Test
+    fun withOne() {
+        assertEquals(setOf("archivio.plancia"), kept())
+        assertTrue("Plancia" in seen())
+        lock()
+        assertTrue("${seen()}", "Plancia è bloccata" in seen())
+        assertNotNull(found("Altri archivi"))
+        enter("prova")
+        tap("Impostazioni")
+        assertFalse("Archivi" in seen())
+        assertTrue("casa" in seen())
+        restart()
+        enter("prova")
+        assertEquals(setOf("archivio.plancia"), kept())
+        assertEquals(setOf("uri", "name"), app.getSharedPreferences("plancia", 0).all.keys)
+        assertFalse(File(files, "archivi").exists() || File(app.noBackupFilesDir, "archivi").exists())
+    }
+
+    // ---------- add, open, remember ----------
+    @Test
+    fun addAndSwitch() {
+        val first = File(files, "archivio.plancia").readText()
+        val settings = app.getSharedPreferences("plancia", 0).all.toMap()
+        add("Lavoro", color = "Verde")
+        assertEquals(setOf("lavoro"), names())
+        assertTrue("${seen()}", "Lavoro" in seen() && "Plancia" !in seen())
+        val id = a.vault.id
+        assertTrue(id, Regex("[0-9a-f]{12}").matches(id))
+        assertEquals(setOf("archivio.plancia", "archivi.json", "archivi/$id/archivio.plancia"), kept())
+        assertEquals(setOf(TestDrive.uri("casa"), TestDrive.uri("ufficio")).map { "$it" }.toSet(), held())
+        // An earlier version still finds the first one, as it was.
+        assertEquals(first, File(files, "archivio.plancia").readText())
+        assertEquals(settings, app.getSharedPreferences("plancia", 0).all)
+        // What is added here goes into the file of this one.
+        put(session("nuova"))
+        until("sul drive") { "ufficio" in TestDrive.writes && a.archive.sync == Archive.Sync.OK }
+        assertFalse("casa" in TestDrive.writes.drop(1))
+        // The last one opened, not the last one looked at.
+        restart()
+        assertTrue("${seen()}", "Lavoro è bloccato" in seen())
+        goTo("Principale")
+        assertTrue("${seen()}", "Principale è bloccato" in seen())
+        assertEquals("", a.vault.id)
+        restart()
+        assertEquals(id, a.vault.id)
+        goTo("Principale")
+        enter("prova")
+        assertEquals(setOf("casa"), names())
+        assertTrue("Principale" in seen())
+        restart()
+        assertEquals("", a.vault.id)
+        // The password of one isn't that of the other.
+        goTo("Lavoro")
+        fields().last().setText("prova")
+        tap("Sblocca")
+        assertEquals(Archive.State.LOCKED, a.archive.state)
+        enter("altra")
+        assertEquals(setOf("lavoro", "nuova"), names())
+    }
+
+    /** What is set on the phone holds for all. */
+    @Test
+    fun sharedSettings() {
+        a.prefs.fontSize = 17
+        a.prefs.lockPage = 30
+        a.changeLanguage("de")
+        now()
+        lock()
+        tap("Andere Tresore")
+        tap("Weiterer Tresor…")
+        fields().last().setText("Arbeit")
+        tap("Weiter")
+        until("pagina") {
+            a = controller.get()
+            found("Neuer Tresor: Arbeit") != null
+        }
+        assertEquals(listOf(17, 30), listOf(a.prefs.fontSize, a.prefs.lockPage))
+    }
+
+    // ---------- thinking better of it ----------
+    private fun nothingLeft() {
+        a = controller.get()
+        now()
+        assertEquals("", a.vault.id)
+        assertEquals(setOf("archivio.plancia"), kept())
+        assertFalse(File(files, "archivi").list().orEmpty().isNotEmpty())
+        assertEquals(setOf("${TestDrive.uri("casa")}"), held())
+        assertTrue("${seen()}", "Plancia è bloccata" in seen())
+    }
+
+    @Test
+    fun cancelled() {
+        // In the sheet, with a name that isn't good first.
+        name("  ")
+        tap("Continua")
+        until("rifiutato") { found("Scrivi un nome per l'archivio, fino a 40 caratteri") != null }
+        fields().last().setText("PRINCIPALE")
+        tap("Continua")
+        until("rifiutato") { found("C'è già un archivio che si chiama così") != null }
+        tap("Annulla")
+        nothingLeft()
+        // On the page, with the button and with "back".
+        begin("Lavoro")
+        tap("Annulla")
+        nothingLeft()
+        begin("Lavoro")
+        a.goBack()
+        nothingLeft()
+        // No file, the wrong password, something that isn't a vault.
+        begin("Lavoro")
+        adopt(null, "altra")
+        adopt(TestDrive.uri("ufficio"), "sbagliata")
+        assertEquals(Archive.State.NEW, a.archive.state)
+        assertEquals(setOf("archivio.plancia"), kept())
+        TestDrive.file("foto").writeText("x")
+        adopt(TestDrive.uri("foto"), "altra")
+        assertTrue("${seen()}", "Il file non è un archivio Plancia (o è incompleto)" in seen())
+        // The file chosen before isn't this vault's any more.
+        assertEquals(setOf(TestDrive.uri("casa"), TestDrive.uri("foto")).map { "$it" }.toSet(), held())
+        tap("Annulla")
+        nothingLeft()
+        // And after all that it works.
+        add("Lavoro")
+        assertEquals(setOf("lavoro"), names())
+    }
+
+    /** The drive is slow: whoever cancels doesn't have to wait, and what arrives afterwards counts for nothing. */
+    @Test
+    fun cancelledWhileReading() {
+        begin("Lavoro")
+        fields().last().setText("altra")
+        tap("Scegli il file")
+        val old = a
+        TestDrive.gate = CountDownLatch(1)
+        choose(TestDrive.uri("ufficio"))
+        until("legge") { found("Un momento…") != null }
+        found("Annulla")!!.performClick()
+        idle()
+        a = controller.get()
+        assertNotSame(old, a)
+        TestDrive.gate!!.countDown()
+        quiet(old)
+        nothingLeft()
+        // While the vault itself is being opened.
+        begin("Lavoro")
+        adopt(TestDrive.uri("ufficio"), "sbagliata")
+        fields().last().setText("altra")
+        val again = a
+        TestDrive.gate = CountDownLatch(1)
+        again.onArchive({ again.archive.adopt("altra".toByteArray()) }, {}) { fail("si è aperto") }
+        again.dropVault()
+        idle()
+        TestDrive.gate!!.countDown()
+        quiet(again)
+        assertEquals(Archive.State.NEW, again.archive.state)
+        nothingLeft()
+    }
+
+    /** The jobs of a window that has gone: all done. */
+    private fun quiet(x: MainActivity) {
+        val q =
+            MainActivity::class.java.getDeclaredField("queue").run {
+                isAccessible = true
+                get(x) as ExecutorService
+            }
+        assertTrue(q.isShutdown)
+        assertTrue(q.awaitTermination(20, TimeUnit.SECONDS))
+        now()
+    }
+
+    /** Android closes the app while the file is being chosen: the page comes back, and nothing is written before. */
+    @Test
+    fun madeAgain() {
+        begin("Lavoro", "Rosso")
+        controller.recreate()
+        now()
+        assertEquals("Lavoro" to "rosso", a.vault.name to a.vault.color)
+        assertTrue(a.vault.isNew && "Nuovo archivio: Lavoro" in seen())
+        assertEquals(setOf("archivio.plancia"), kept())
+        adopt(TestDrive.uri("ufficio"), "altra")
+        until("aperto") { a.archive.state == Archive.State.UNLOCKED }
+        val id = a.vault.id
+        goTo("Principale")
+        controller.recreate()
+        now()
+        assertEquals("", a.vault.id)
+        goTo("Lavoro")
+        assertEquals(id, a.vault.id)
+    }
+
+    // ---------- one file each ----------
+    private val taken =
+        "Questo file è già dell'archivio \"Principale\": due archivi nello stesso file si mescolerebbero"
+
+    @Test
+    fun sameFile() {
+        begin("Lavoro")
+        // The same address, another address, another copy.
+        TestDrive.file("casa").copyTo(TestDrive.file("copia"))
+        for (u in listOf(TestDrive.uri("casa"), TestDrive.uri("casa", "due"), TestDrive.uri("copia"))) {
+            adopt(u, "prova")
+            assertTrue("$u ${seen()}", taken in seen())
+            assertEquals(Archive.State.NEW, a.archive.state)
+            // The permission of the first one is still there, and no other.
+            assertEquals(setOf("${TestDrive.uri("casa")}"), held())
+        }
+        // The password changed on the PC, and the phone doesn't know yet: only the drive says it is the same.
+        TestDrive.file("casa").writeText(sealed("nuova", session("casa")))
+        adopt(TestDrive.uri("casa", "due"), "nuova")
+        assertTrue("${seen()}", taken in seen())
+        assertEquals(setOf("archivio.plancia"), kept())
+        // Out of reach: the address is enough, and so is the copy on the phone.
+        File(files, "archivio.plancia").copyTo(TestDrive.file("casa"), true)
+        TestDrive.gone += "casa"
+        for (u in listOf(TestDrive.uri("casa"), TestDrive.uri("copia"))) {
+            adopt(u, "prova")
+            assertTrue("$u ${seen()}", taken in seen())
+            assertEquals(setOf("${TestDrive.uri("casa")}"), held())
+        }
+        // Not readable when it is chosen, but afterwards: it is looked at again.
+        TestDrive.file("casa").writeText(sealed("nuova", session("casa")))
+        fields().last().setText("nuova")
+        tap("Scegli il file")
+        choose(TestDrive.uri("casa", "due"))
+        until("niente rete") { "niente rete" in seen() }
+        TestDrive.gone.clear()
+        a.onArchive({ a.archive.adopt("nuova".toByteArray()) }, { a.tell(it.message!!) }) {}
+        until("rifiutato") { taken in seen() }
+        assertEquals(Archive.State.NEW, a.archive.state)
+        tap("Annulla")
+        nothingLeft()
+    }
+
+    /** In the settings: "choose the file again". */
+    @Test
+    fun anotherFile() {
+        add("Lavoro")
+        val mine = "${TestDrive.uri("ufficio")}"
+        val both = setOf("${TestDrive.uri("casa")}", mine)
+        tap("Impostazioni")
+        for (u in listOf(TestDrive.uri("casa"), TestDrive.uri("casa", "due"))) {
+            tap("Scegli di nuovo il file")
+            choose(u)
+            now()
+            assertTrue("$u ${seen()}", taken in seen())
+            assertEquals(mine, a.vault.uri)
+            assertEquals(both, held())
+        }
+        // The same again, and a new place for the same vault: the old one is given back, that of the other isn't.
+        tap("Scegli di nuovo il file")
+        choose(TestDrive.uri("ufficio"))
+        now()
+        assertEquals(both, held())
+        tap("Scegli di nuovo il file")
+        choose(TestDrive.uri("ufficio", "due"))
+        now()
+        assertEquals("${TestDrive.uri("ufficio", "due")}", a.vault.uri)
+        assertEquals(setOf("${TestDrive.uri("casa")}", a.vault.uri), held())
+        // The file at this address becomes that of the other one: the password alone isn't enough to go along.
+        TestDrive.file("casa").copyTo(TestDrive.file("ufficio"), true)
+        a.syncNow(false)
+        until("altra password") { a.archive.sync == Archive.Sync.PASSWORD }
+        var said = ""
+        a.onArchive({ a.archive.relink("prova".toByteArray()) }, { said = it.message!! }) { fail("mescolati") }
+        until("rifiutato") { said.isNotEmpty() }
+        assertEquals(taken, said)
+        assertEquals(setOf("lavoro"), names())
+        // A password changed on the PC is another matter.
+        TestDrive.file("ufficio").writeText(sealed("altra ancora", session("lavoro"), session("dal-pc")))
+        a.onArchive({ a.archive.relink("altra ancora".toByteArray()) }, { throw AssertionError(it) }) {}
+        until("seguita") { names() == setOf("lavoro", "dal-pc") }
+        // The first one is refused the other's file too.
+        goTo("Principale")
+        enter("prova")
+        tap("Impostazioni")
+        tap("Scegli di nuovo il file")
+        choose(TestDrive.uri("ufficio", "due"))
+        until("rifiutato") { seen().any { "già dell'archivio \"Lavoro\"" in it } }
+        assertEquals("${TestDrive.uri("casa")}", a.vault.uri)
+    }
+
+    // ---------- names, colours, off the list ----------
+    @Test
+    fun editAndRemove() {
+        add("Lavoro")
+        val id = a.vault.id
+        tap("Impostazioni")
+        assertTrue(
+            "${seen()}",
+            listOf("Archivi", "Principale", "Lavoro", "Aperto adesso", "Chiuso").all { it in seen() },
+        )
+        // The one in use has nothing to take away, and neither has the first one.
+        fun edit(n: Int) = tap("Modifica ${a.vaults.all[n].name}")
+        for (n in 0..1) {
+            edit(n)
+            assertNotNull(found("Nome e colore si leggono anche con Plancia bloccata. Restano su questo telefono."))
+            assertNull(found("Togli dall'elenco"))
+            tap("Annulla")
+        }
+        for (x in a.vaults.all) assertThrows(Exception::class.java) { a.vaults.remove(x, a.vault) }
+        edit(0)
+        fields().last().setText(" Casa   mia ")
+        tap("Viola")
+        tap("Salva")
+        until("rinominato") { "Casa mia" in seen() }
+        edit(1)
+        fields().last().setText("casa MIA")
+        tap("Salva")
+        until("rifiutato") { "C'è già un archivio che si chiama così" in seen() }
+        fields().last().setText("Ufficio")
+        tap("Salva")
+        until("rinominato") { "Ufficio" in seen() }
+        a.goBack()
+        now()
+        assertTrue("${seen()}", "Ufficio" in seen())
+        goTo("Casa mia")
+        assertTrue("Casa mia è bloccato" in seen())
+        enter("prova")
+        tap("Impostazioni")
+        edit(1)
+        tap("Togli dall'elenco")
+        tap("Annulla")
+        assertTrue("Ufficio" in seen())
+        edit(1)
+        tap("Togli dall'elenco")
+        assertTrue("${seen()}", "Togliere Ufficio dall'elenco?" in seen())
+        tap("Togli")
+        until("tolto") { "Ufficio" !in seen() && "Togliere Ufficio dall'elenco?" !in seen() }
+        // Alone again, as with one. Its copy stays, its file on the drive is free.
+        assertFalse("Archivi" in seen())
+        assertTrue("archivi/$id/archivio.plancia" in kept())
+        assertEquals(setOf("${TestDrive.uri("casa")}"), held())
+        restart()
+        assertTrue("${seen()}", "Plancia è bloccata" in seen())
+        // With the same name it is back, with its password and without its file on the drive.
+        name("UFFICIO", "Blu")
+        tap("Continua")
+        until("tornato") {
+            a = controller.get()
+            a.vault.id == id && found("Ufficio è bloccato") != null
+        }
+        assertEquals("blu", a.vault.color)
+        enter("altra")
+        assertEquals(setOf("lavoro"), names())
+        assertEquals("Nessun file scelto sul drive.", a.archive.message)
+        tap("Scegli di nuovo il file")
+        choose(TestDrive.uri("ufficio"))
+        until("ricollegato") { a.archive.sync == Archive.Sync.OK }
+        // Off the list it holds no file: another one can have it.
+        goTo("Casa mia")
+        enter("prova")
+        a.vaults.remove(a.vaults.all.last(), a.vault)
+        add("Altro")
+        assertEquals(setOf("lavoro"), names())
+        assertNotEquals(id, a.vault.id)
+        // Two copies of one vault: only one of them has the file.
+        val both = setOf(TestDrive.uri("casa"), TestDrive.uri("ufficio")).map { "$it" }.toSet()
+        fun again(): String {
+            tap("Impostazioni")
+            tap("Scegli di nuovo il file")
+            choose(TestDrive.uri("ufficio"))
+            now()
+            assertEquals(both, held())
+            return a.vault.uri
+        }
+        lock()
+        val back = a.vaults.add("Ufficio", "")
+        assertEquals(id, back.id)
+        enter("altra")
+        assertEquals("${TestDrive.uri("ufficio")}", again())
+        assertTrue("${seen()}", "Archivio sincronizzato" in seen())
+        goTo("Ufficio")
+        enter("altra")
+        assertEquals("", again())
+        assertTrue("${seen()}", seen().any { "già dell'archivio \"Altro\"" in it })
+    }
+
+    /** The same as `damaged_list`, `which_one_opens` and `names` in src-tauri/src/vaults.rs. */
+    @Test
+    fun theList() {
+        val (x, y) = "0123456789ab" to "ba9876543210"
+        fun write(vararg l: JSONObject, last: String = "") =
+            list.writeText("${JSONObject().put("vaults", JSONArray(l.toList())).put("last", last).put("altro", 2)}")
+        fun e(id: String, name: String) = JSONObject().put("id", id).put("name", name)
+        fun vaults() = Vaults(app, Preferences(app))
+        for (id in listOf(x, y)) File(files, "archivi/$id").run {
+            mkdirs()
+            resolve("archivio.plancia").writeText("x")
+        }
+        File(files, "archivi/altro").mkdirs()
+        // Damaged: the folders say which ones there are. The next change writes it again.
+        for (broken in listOf("", "{", "[]", "\u0000\u0000")) {
+            list.writeText(broken)
+            assertEquals(broken, listOf("", x, y), vaults().all.map { it.id })
+        }
+        assertEquals(listOf("Principale", "Archivio 2", "Archivio 3"), vaults().all.map { it.name })
+        vaults().run { opened(all[1]) }
+        assertEquals(x, vaults().chosen(null).id)
+        // Ids made by hand don't become paths.
+        write(e("../../x", "a"), e("..", "b"), e(x.uppercase(), "c"), e(x, "d").put("nuovo", 1), e(x, "e"), last = x)
+        assertEquals(listOf("", x), vaults().all.map { it.id })
+        assertNull(vaults().again("{\"id\":\"../../x\",\"name\":\"a\"}"))
+        // Whatever is asked for, it opens one that is there; what a later version wrote stays.
+        for (id in listOf(null, "../..", "0123456789AB", y)) assertEquals("$id", x, vaults().chosen(id).id)
+        assertEquals("", vaults().chosen("").id)
+        vaults().run { opened(all[0]) }
+        JSONObject(list.readText()).let {
+            assertEquals(2, it.getInt("altro"))
+            assertEquals(1, it.getJSONArray("vaults").getJSONObject(1).getInt("nuovo"))
+        }
+        write(e("", "Casa"), e(x, "Lavoro"), last = x)
+        File(files, "archivi/$x/archivio.plancia").delete()
+        assertEquals("", vaults().chosen(null).id)
+        // Names.
+        val v = vaults()
+        for (bad in listOf("", "  ", "x".repeat(41), "a\u0007b", "LAVORO")) {
+            assertThrows(bad, Exception::class.java) { v.add(bad, "") }
+        }
+        assertEquals("Casa mia", v.add("  Casa   mia ", "").name)
+        assertEquals("🗂".repeat(40), v.add("🗂".repeat(40), "").name)
+        v.edit(v.all[1], "LAVORO", "blu")
+        assertEquals(listOf("LAVORO", "blu"), vaults().all[1].run { listOf(name, color) })
+        // Without a file there is nothing to keep.
+        v.remove(v.all[1], v.all[0])
+        assertFalse(File(files, "archivi/$x").exists())
+        assertEquals(listOf(""), vaults().all.map { it.id })
+        assertTrue(File(files, "archivio.plancia").exists())
+    }
+
+    // ---------- the fingerprint ----------
+    @Test
+    @Suppress("DEPRECATION")
+    fun fingerprints() {
+        val bio = app.getSystemService(android.hardware.biometrics.BiometricManager::class.java)
+        org.robolectric.shadow.api.Shadow.extract<org.robolectric.shadows.ShadowBiometricManager>(bio).run {
+            setAuthenticatorType(android.hardware.biometrics.BiometricManager.Authenticators.BIOMETRIC_STRONG)
+            setCanAuthenticate(true)
+        }
+        add("Lavoro")
+        val id = a.vault.id
+        val (one, two) = File(files, "impronta.json") to File(files, "archivi/$id/impronta.json")
+        fun on(f: File, of: File) =
+            f.writeText(
+                "${JSONObject().put("kdf", Motore.kdf(of.readText()).kdfId).put("at", System.currentTimeMillis())}"
+            )
+        on(one, File(files, "archivio.plancia"))
+        a.archive.checkFingerprint()
+        assertEquals("spento", a.archive.fingerprint)
+        on(two, File(files, "archivi/$id/archivio.plancia"))
+        a.archive.checkFingerprint()
+        assertEquals("acceso", a.archive.fingerprint)
+        // Each its key in the chip. Without Android's window the switch fails, after making the key.
+        for (x in a.vaults.all) {
+            val f = Finger(a, File(app.cacheDir, "x.json"), x.alias) { null }
+            f.on(ByteArray(32), "x") { _, _ -> }
+            TestKeys.keys.putIfAbsent(x.alias, SecretKeySpec(ByteArray(32), "AES"))
+        }
+        assertEquals(setOf("impronta", "impronta-$id"), TestKeys.keys.keys.toSet())
+        a.archive.disableFingerprint()
+        assertFalse(two.exists())
+        assertTrue(one.exists())
+        assertEquals(setOf("impronta"), TestKeys.keys.keys.toSet())
+        // The other one still has its own.
+        lock()
+        a.goTo(a.vaults.all[0])
+        now()
+        assertEquals("" to "acceso", a.vault.id to a.archive.fingerprint)
+        a.archive.disableFingerprint()
+        assertFalse(one.exists())
+        assertTrue(TestKeys.keys.isEmpty())
+    }
+
+    // ---------- what is connected ----------
+    /** Accepts, and never answers: whoever connects here stays in the middle of the handshake. */
+    private inner class Silent : Closeable {
+        val door = ServerSocket(0, 50, InetAddress.getByName("127.0.0.1"))
+        val open: MutableSet<Socket> = Collections.synchronizedSet(HashSet())
+        @Volatile var came = 0
+
+        init {
+            Thread {
+                while (!door.isClosed) {
+                    val s = runCatching { door.accept() }.getOrNull() ?: break
+                    open += s
+                    came++
+                    Thread {
+                        runCatching { while (s.inputStream.read() >= 0) {} }
+                        open -= s
+                    }
+                        .start()
+                }
+            }
+                .start()
+        }
+
+        override fun close() {
+            door.close()
+            open.toList().forEach { it.close() }
+        }
+    }
+
+    /** A VPN engine that reads its lines, and then does this. The folder it was given ends up in `seen`. */
+    private fun engine(seen: File, then: String = "echo 'porta 9'; exec sleep 60") =
+        File(app.cacheDir, "motore-${seen.name}").apply {
+            val read = "while read -r l && [ -n \"\$l\" ]; do case \"\$l\" in dir=*) echo \"\$l\" >> $seen;; esac; done"
+            writeText("#!/bin/sh\n$read\necho \$\$ >> $seen.pid\n$then\n")
+            setExecutable(true)
+        }
+
+    private fun alive(f: File) =
+        File("$f.pid").let { if (it.exists()) it.readLines() else emptyList() }.filter { File("/proc/$it").exists() }
+
+    private fun vpn(id: String) =
+        JSONObject()
+            .put("id", id)
+            .put("type", "vpn")
+            .put("name", "Ufficio")
+            .put("kind", "headscale")
+            .put("server", "vpn.example.com")
+            .put("config", "ab".repeat(32))
+            .put("updatedAt", 1)
+
+    private fun keepsAlive(): List<String> {
+        val s = Shadows.shadowOf(app)
+        return generateSequence { s.nextStartedService }.map { "${it.getIntExtra("n", -1)}" }.toList()
+    }
+
+    @Test
+    fun whatIsConnectedEnds() {
+        assumeTrue("serve sshd", all.has("ssh"))
+        add("Lavoro")
+        goTo("Principale")
+        enter("prova")
+        val silent = Silent()
+        val seen = File(app.cacheDir, "vpn")
+        silent.use {
+            put(
+                session("muto", "ssh", "port" to silent.door.localPort),
+                session("dietro", "ssh", "port" to silent.door.localPort, "jumpId" to "casa"),
+                session("file", "sftp", "port" to silent.door.localPort),
+                session("ftp", "ftp", "port" to silent.door.localPort, "password" to "x"),
+                session("telnet", "telnet", "port" to silent.door.localPort),
+                session("desktop", "rdp", "port" to silent.door.localPort, "password" to "x"),
+                session("vnc", "vnc", "port" to silent.door.localPort),
+                session("chiede", "ssh", "user" to "", "port" to silent.door.localPort),
+                session("vpn", "ssh", "vpnId" to "w"),
+                vpn("w"),
+            )
+            Vpn.mesh = engine(seen).path
+            // A real terminal, and one of each in the middle of connecting.
+            fun open(id: String) = a.open(a.archive.item(id)!!).also { screen() }
+            open("casa")
+            until("fiducia") { waiting.isNotEmpty() }
+            screen()
+            tap("Mi fido")
+            until("collegato") { a.openSessions.single().state == LinkState.OPEN }
+            for (x in listOf("muto", "dietro", "file", "ftp", "telnet", "desktop", "vnc")) {
+                a.goBack()
+                idle()
+                val n = silent.came
+                open(x)
+                until("$x in mezzo") { silent.came > n }
+            }
+            val brief = CompletableFuture<String>()
+            val x = a.archive.item("muto")!!
+            val old = a
+            Thread { brief.complete(runCatching { old.connections.runRemote(x, "true", 5).out }.toString()) }.start()
+            until("comando in mezzo") { silent.came == 8 }
+            val t = Ssh(Prompts(a.connections, a.archive.item("vpn")!!, path("vpn")), path("vpn").vpn)
+            val overVpn = CompletableFuture.supplyAsync { runCatching { t.join(path("vpn").hops) }.toString() }
+            until("VPN accesa") { alive(seen).isNotEmpty() }
+            assertEquals(listOf("dir=${app.noBackupFilesDir}/headscale-w"), seen.readLines())
+            open("chiede")
+            until("domanda") { waiting.size == 1 }
+            assertEquals(8, silent.open.size)
+            keepsAlive()
+            // Asks first. "No" changes nothing.
+            lock()
+            assertTrue("${seen()}", "Principale è bloccato" in seen())
+            capture("archivi-sessioni-bloccato")
+            tap("Altri archivi")
+            tap("Lavoro")
+            val question = "Aprire Lavoro?"
+            assertTrue("${seen()}", question in seen())
+            capture("archivi-chiudere")
+            // It stays there while the screen below is drawn again.
+            a.refresh()
+            idle()
+            assertTrue("${seen()}", question in seen())
+            tap("Annulla")
+            assertSame(old, controller.get())
+            assertEquals(8 to 9, silent.open.size to a.openSessions.size)
+            assertEquals(LinkState.OPEN, a.openSessions.first().state)
+            assertTrue(alive(seen).isNotEmpty())
+            val accepted = (a.openSessions.first() as TermTab).ssh!!
+            tap("Altri archivi")
+            tap("Lavoro")
+            tap("Chiudi e apri")
+            assertNotSame(old, a)
+            assertTrue(old.isDestroyed)
+            until("tutto chiuso") { silent.open.isEmpty() && !accepted.alive() && alive(seen).isEmpty() }
+            assertEquals("Lavoro" to 0, a.vault.name to a.openSessions.size)
+            assertTrue(brief.get(10, TimeUnit.SECONDS), "Failure" in brief.get())
+            assertTrue(overVpn.get(10, TimeUnit.SECONDS), "Failure" in overVpn.get())
+            assertEquals("0", Shadows.shadowOf(app).nextStoppedService?.getIntExtra("n", -1).toString())
+            // Nobody connects again by himself.
+            val n = silent.came
+            enter("altra")
+            Thread.sleep(500)
+            now()
+            assertEquals(n to emptyList<Question>(), silent.came to waiting)
+            assertEquals(setOf("lavoro"), names())
+            assertTrue("${seen()}", "Aperte" !in seen() && "Lavoro" in seen())
+        }
+    }
+
+    private fun path(id: String) = ServerPath.to(a.archive, a.archive.item(id)!!)
+
+    /** Each vault its own identity at Headscale; a VPN that was still starting doesn't stay on. */
+    @Test
+    fun vpnOfEachVault() {
+        add("Lavoro")
+        val id = a.vault.id
+        put(session("vpn", "ssh", "vpnId" to "w"), vpn("w"))
+        val seen = File(app.cacheDir, "vpn")
+        Vpn.mesh = engine(seen, "sleep 1; echo 'porta 9'; exec sleep 60").path
+        val p = path("vpn").vpn!!
+        val starting = CompletableFuture.supplyAsync { runCatching { Vpn.acquire(p, null) }.toString() }
+        until("parte") { seen.exists() }
+        assertEquals(listOf("dir=${app.noBackupFilesDir}/archivi/$id/headscale-w"), seen.readLines())
+        assertTrue(a.connections.busy)
+        lock()
+        a.goTo(a.vaults.all[0])
+        now()
+        until("finita") { starting.isDone }
+        assertTrue(starting.get(), "Failure" in starting.get())
+        Thread.sleep(1200)
+        assertEquals(emptyList<String>(), alive(seen))
+        assertFalse(Vpn.up(p))
+        assertFalse(a.connections.busy)
+        // And one that only now gets its turn doesn't start any more, neither here nor in the folder of this vault.
+        val late = runCatching { Vpn.acquire(p, null) }.exceptionOrNull()
+        assertEquals("Annullato", late?.message)
+        assertEquals(1, seen.readLines().size)
+        Vpn.mesh = engine(seen).path
+        enter("prova")
+        put(session("vpn", "ssh", "vpnId" to "w"), vpn("w"))
+        Vpn.acquire(path("vpn").vpn!!, null).release()
+        assertEquals("dir=${app.noBackupFilesDir}/headscale-w", seen.readLines().last())
+    }
+
+    /** It was about to start its engine when the vault changed: nobody would ever turn it off. */
+    @Test
+    fun vpnStartedTooLate() {
+        put(session("vpn", "ssh", "vpnId" to "w"), vpn("w"))
+        add("Lavoro")
+        goTo("Principale")
+        enter("prova")
+        val seen = File(app.cacheDir, "vpn")
+        // One that waits to be approved, and says nothing meanwhile.
+        Vpn.mesh = engine(seen, "exec sleep 60").path
+        val (asked, go) = CountDownLatch(1) to CountDownLatch(1)
+        Vpn.network = Callable {
+            asked.countDown()
+            go.await()
+            ""
+        }
+        val p = path("vpn").vpn!!
+        val starting = CompletableFuture.supplyAsync { runCatching { Vpn.acquire(p, null) }.toString() }
+        assertTrue(asked.await(10, TimeUnit.SECONDS))
+        lock()
+        a.goTo(a.vaults.all[1])
+        now()
+        Vpn.mesh = File(app.cacheDir, "motore-vpn").path
+        go.countDown()
+        until("annullata", 10) { starting.isDone }
+        assertTrue(starting.get(), "Annullato" in starting.get())
+        until("spenta") { alive(seen).isEmpty() }
+    }
+
+    // ---------- what is still under way ----------
+    @Test
+    fun whatComesLate() {
+        add("Lavoro")
+        goTo("Principale")
+        enter("prova")
+        put(
+            JSONObject()
+                .put("id", "ca")
+                .put("type", "key")
+                .put("name", "fisso")
+                .put("stepCa", JSONObject().put("url", "https://ca.example.com"))
+        )
+        val old = a
+        val s = old.archive.item("casa")!!
+        // A key of the step-ca opened in this vault, a page open, a question, a job waiting for the drive.
+        val ca = old.archive.item("ca")!!
+        val got =
+            StepCa::class.java.getDeclaredField("got").run {
+                isAccessible = true
+                get(old.connections.stepCa) as Map<*, *>
+            }
+        old.connections.stepCa.ready(ca, "x")
+        assertEquals(1, got.size)
+        a.go(SettingsPage(a))
+        now()
+        val answer = CompletableFuture.supplyAsync { old.connections.confirmIdentity(s, null, "SHA256:tardi") }
+        until("domanda") { waiting.size == 1 }
+        TestDrive.file("casa").writeText(Motore.seal(listOf(session("casa"), session("dal-pc"), key), secret(old)))
+        TestDrive.writes.clear()
+        TestDrive.gate = CountDownLatch(1)
+        val outcomes = Collections.synchronizedList(ArrayList<String?>())
+        old.syncNow(true)
+        old.archive.put(session("non-salvata")) { outcomes += it ?: "salvata" }
+        old.onArchive({ old.archive.unlock("prova".toByteArray()) }, { outcomes += it.message }) {
+            outcomes += "aperto"
+        }
+        idle()
+        old.archive.lock(true)
+        idle()
+        screen()
+        found("Altri archivi")!!.performClick()
+        idle()
+        found("Lavoro")!!
+            .let { x -> generateSequence(x) { it.parent as? View }.first { it.hasOnClickListeners() } }
+            .performClick()
+        idle()
+        a = controller.get()
+        assertNotSame(old, a)
+        // The new one doesn't wait for the drive of the old one.
+        until("pronto") { a.archive.state == Archive.State.LOCKED && "Lavoro è bloccato" in seen() }
+        val (mine, theirs) = File(a.vault.dir, "archivio.plancia") to File(files, "archivio.plancia")
+        val before = mine.readText() to theirs.readText()
+        TestDrive.gate!!.countDown()
+        quiet(old)
+        assertFalse(answer.get(10, TimeUnit.SECONDS))
+        assertEquals(listOf("Plancia è bloccata"), outcomes.toList())
+        assertEquals(Archive.State.LOCKED, old.archive.state)
+        assertEquals(0, got.size)
+        // What calls the old window now reaches neither vault and no screen.
+        old.connections.remember(s, "SHA256:tardi")
+        old.connections.passwordAllowed(s, "chiaro")
+        old.archive.put(session("tardi")) { outcomes += it }
+        old.runOnUiThread { old.tell("dal vecchio archivio") }
+        assertNull(
+            CompletableFuture.supplyAsync {
+                    old.connections.waitForAnswer { Question("tardi", ok = "x", outcome = it) }
+                }
+                .get(5, TimeUnit.SECONDS)
+        )
+        assertThrows(Exception::class.java) { old.vaults.save(old.vault, "x") }
+        assertThrows(Exception::class.java) { old.disk.picked(TestDrive.uri("ufficio", "tre")) }
+        assertThrows(Exception::class.java) { old.connections.runRemote(s, "true", 5) }
+        now()
+        assertEquals(before, mine.readText() to theirs.readText())
+        assertEquals(emptyList<String>(), TestDrive.writes.toList())
+        assertEquals(emptyList<Question>(), waiting)
+        assertFalse("${seen()}", "dal vecchio archivio" in seen() || "tardi" in seen())
+        assertEquals(setOf(TestDrive.uri("casa"), TestDrive.uri("ufficio")).map { "$it" }.toSet(), held())
+        enter("altra")
+        assertEquals(setOf("lavoro"), names())
+        assertEquals(0, a.archive.allOf("hostkey").size + a.archive.allOf("sicurezza").size)
+        // Only the list: the settings that were open belonged to the other one.
+        assertTrue(a.top is ServerList)
+        a.goBack()
+        assertTrue(a.top is ServerList)
+        // A connection of the old window that ends now doesn't count for this one.
+        keepsAlive()
+        a.connections.markAlive("x")
+        idle()
+        assertEquals(listOf("1"), keepsAlive())
+        while (Shadows.shadowOf(app).nextStoppedService != null) {}
+        old.connections.markAlive("y")
+        old.connections.markDead("y")
+        idle()
+        assertNull(Shadows.shadowOf(app).nextStoppedService)
+        a.connections.markDead("x")
+        goTo("Principale")
+        enter("prova")
+        assertEquals(setOf("casa", "dal-pc"), names())
+    }
+
+    private fun secret(x: MainActivity) =
+        Archive::class.java.getDeclaredField("key").run {
+            isAccessible = true
+            get(x.archive) as VaultKey
+        }
+
+    // ---------- how it looks ----------
+    private fun pictures(name: String) {
+        add("Arbeit", color = says("verde"))
+        for (x in listOf("Privat" to "viola", "Ein ziemlich langer Name für einen Tresor" to "")) {
+            val id = "%012x".format(x.first.hashCode() and 0xffffff)
+            File(files, "archivi/$id").mkdirs()
+            File(files, "archivi/$id/archivio.plancia").writeText("x")
+            val b = JSONObject(list.readText())
+            b.getJSONArray("vaults").put(JSONObject().put("id", id).put("name", x.first).put("color", x.second))
+            list.writeText("$b")
+        }
+        a.vaults.edit(a.vaults.all.first { it.id.isEmpty() }, "Haupttresor", "blu")
+        capture("$name-1-liste")
+        a.go(SettingsPage(a))
+        now()
+        capture("$name-2-einstellungen")
+        views().filterIsInstance<ScrollView>().last().scrollTo(0, 1100)
+        capture("$name-2b-einstellungen")
+        a.editVault(a.vaults.all[0]) {}
+        now()
+        capture("$name-3-bearbeiten")
+        fits()
+        a.goBack()
+        a.editVault(a.vaults.all[2]) {}
+        now()
+        capture("$name-3b-bearbeiten")
+        fits()
+        tap(T.r("Togli dall'elenco"))
+        capture("$name-4-entfernen")
+        a.goBack()
+        lock()
+        capture("$name-5-gesperrt")
+        fits()
+        tap(T.r("Altri archivi"))
+        capture("$name-6-auswahl")
+        tap(T.r("Un altro archivio") + "…")
+        capture("$name-7-neu")
+        fields().last().setText("Verein")
+        tap(says("arancio"))
+        capture("$name-7b-neu")
+        fits()
+        tap(T.r("Continua"))
+        until("pagina") {
+            a = controller.get()
+            a.vault.name == "Verein" && a.archive.state == Archive.State.NEW && fields().isNotEmpty()
+        }
+        now()
+        capture("$name-8-datei")
+        fits()
+        adopt(TestDrive.uri("ufficio"), "altra")
+        capture("$name-9-vergeben")
+        a.dropVault()
+        now()
+        a.goTo(a.vaults.all.last())
+        now()
+        capture("$name-10-langer-name")
+    }
+
+    private fun says(c: String) = Colors.says(c)
+
+    /** On the sheet or page in front no button loses letters, and no touchable thing lies on another. */
+    private fun fits() {
+        val front = views().filterIsInstance<ScrollView>().last()
+        val inside = views(front).filter { it.isShown && it.hasOnClickListeners() && it !is FrameLayout }.toList()
+        assertTrue(inside.size > 2)
+        for (x in inside) if (x is TextView && x !is EditText)
+            for (n in 0 until x.layout.lineCount) assertEquals("${x.text}", 0, x.layout.getEllipsisCount(n))
+        fun box(x: View) = android.graphics.Rect().also { x.getGlobalVisibleRect(it) }
+        for (x in inside) for (y in inside) if (x !== y)
+            assertFalse("$x $y", !box(x).isEmpty && !box(y).isEmpty && android.graphics.Rect.intersects(box(x), box(y)))
+    }
+
+    @Test @Config(qualifiers = "de-w393dp-h851dp-xhdpi") fun inGerman() = pictures("de")
+
+    /** A small screen with large letters. */
+    @Test @Config(qualifiers = "de-w320dp-h568dp-xhdpi", fontScale = 1.5f) fun withLargeLetters() = pictures("gross")
+}

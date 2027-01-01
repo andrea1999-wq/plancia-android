@@ -50,7 +50,7 @@ class TermTab(private val m: MainActivity, val s: JSONObject, val inside: Pair<S
 
     @Volatile private var shell: Shell? = null
     /** Changes at every connection: the old one must not touch the new one. */
-    private var round = 0
+    @Volatile private var round = 0
     /** Something changed on the screen: whoever shows it redraws it. */
     @Volatile var onChange: () -> Unit = {}
     /** The panels already looked for on this server, while it stays connected. */
@@ -131,16 +131,19 @@ class TermTab(private val m: MainActivity, val s: JSONObject, val inside: Pair<S
                     }
                     m.askNotifications()
                 }
+                fun begin(x: Shell) {
+                    shell = x
+                    // Closed in this very moment: whoever closed it has not seen it.
+                    if (isMine()) m.connections.markAlive(x) else x.close()
+                }
                 if (!isMine()) return@work
                 if (s.kind == "telnet") {
                     val t = Telnet(Way(prompts, g.hops, g.vpn), s.s("user"), s.o("password"))
-                    shell = t
-                    m.connections.markAlive(t)
+                    begin(t)
                     t.run(s.host, s.port, c, r, ready)
                 } else {
                     val x = Ssh(prompts, g.vpn)
-                    shell = x
-                    m.connections.markAlive(x)
+                    begin(x)
                     val command =
                         inside?.first
                             ?: if (s.optBoolean("tmux"))
