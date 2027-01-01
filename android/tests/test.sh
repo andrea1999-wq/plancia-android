@@ -28,4 +28,7 @@ printf 'android_resource_apk=%s\nandroid_merged_manifest=%s\nandroid_custom_pack
 if [ -n "${PLANCIA_RIDOTTO:-}" ]; then L=$(realpath "$PLANCIA_RIDOTTO"); find "$O/classi/it/plancia/app" -name "*.class" ! -name "*Test*" -delete; fi
 C=("$@"); [ $# -gt 0 ] || C=($(cd android/tests && ls ./*Test.kt | sed 's#^\./##; s#\.kt$##'))
 # Each class in a process of its own: the engine's library is loaded only once.
-E=0; for x in "${C[@]}"; do node android/tests/server.mjs "$T/jdk/bin/java" -Xmx2g --add-opens java.base/java.io=ALL-UNNAMED -Djava.library.path="$M" -Drobolectric.offline=true -Drobolectric.dependency.dir="$T/robolectric/jar" -cp "$O/classi:$L:$S:$R:$T/android.jar" org.junit.runner.JUnitCore "it.plancia.app.$x" || E=1; done; exit $E
+E=0; for x in "${C[@]}"; do node android/tests/server.mjs "$T/jdk/bin/java" -Xmx2g --add-opens java.base/java.io=ALL-UNNAMED -Djava.library.path="$M" -Drobolectric.offline=true -Drobolectric.dependency.dir="$T/robolectric/jar" -cp "$O/classi:$L:$S:$R:$T/android.jar" org.junit.runner.JUnitCore "it.plancia.app.$x" || E=1; done
+# A test left out must not look like one that passed.
+[[ -n "${PLANCIA_STEPCA:-}" || " ${C[*]} " != *" StepCaTest "* ]] || echo "${GITHUB_ACTIONS:+::warning::}StepCaTest NON eseguito: serve PLANCIA_STEPCA"
+exit $E

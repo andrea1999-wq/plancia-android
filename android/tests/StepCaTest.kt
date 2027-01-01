@@ -316,11 +316,11 @@ class StepCaTest : TestConnections("stepCa") {
         fails("s", "Il provisioner senza-ssh non esiste più sulla CA", ::usual)
     }
 
-    private fun choices(url: String, print: String): String {
+    private fun choices(url: String, print: String, vpn: Vpn.Profile? = null): String {
         val f = background {
             try {
                 val ui = Prompts(a.connections, JSONObject(), ServerPath(emptyMap(), null, emptyList(), a.archive))
-                a.connections.stepCa.choices(url, print, null, ui).joinToString { it.first + " " + it.second }
+                a.connections.stepCa.choices(url, print, vpn, ui).joinToString { it.first + " " + it.second }
             } catch (e: Exception) {
                 e.message!!
             }
@@ -397,6 +397,12 @@ class StepCaTest : TestConnections("stepCa") {
         put(key("fisso", url = "https://127.0.0.1:1"))
         val r = connect("s", ::usual)
         assertTrue("$r", r.asked.isEmpty() && r.out != "x42" && "La CA 127.0.0.1:1 non risponde" !in r.out)
+        // "Always use the VPN": then it has to start, even if the CA would answer without it.
+        fun profile() = ServerPath.vpn(a.archive, a.archive.item("s")!!)!!
+        assertTrue("fisso JWK" in choices(this.url, print, profile()))
+        put(vpn(conf).put("always", true))
+        val said = choices(this.url, print, profile())
+        assertFalse(said, "fisso JWK" in said)
     }
 
     /** With WIREPROXY: server and CA only answer inside the VPN. */
@@ -535,6 +541,42 @@ class StepCaTest : TestConnections("stepCa") {
         ServerSocket(at, 5, InetAddress.getByName("127.0.0.1")).close()
     }
 
+    /** Nobody comes back from the browser: one time limit for it all, also with Plancia locked. */
+    @Test
+    fun forgottenInTheBrowser() {
+        put(key("browser-fisso"), s("s", "ponte"))
+        remember("s", hostPrint())
+        a.connections.stepCa.patience = 6000
+        val at = c!!.getJSONObject("servers").getInt("fisso")
+        fun free() = ServerSocket(at, 5, InetAddress.getByName("127.0.0.1")).close()
+        fun open(then: () -> Unit): CompletableFuture<String?> {
+            val (_, t) = tab("s")
+            until("la domanda") { waiting.isNotEmpty() }
+            answer(waiting.single(), listOf())
+            until("il browser") { Shadows.shadowOf(a).nextStartedActivity != null }
+            until("la domanda di nuovo") { waiting.isNotEmpty() }
+            then()
+            return t
+        }
+        val start = System.nanoTime()
+        val t = open { a.archive.lock() }
+        until("il limite") { t.isDone }
+        assertEquals("Annullato", t.get())
+        assertTrue("${(System.nanoTime() - start) / 1e9} s", System.nanoTime() - start > 5_500_000_000)
+        free()
+        unlock()
+        // The window is gone: nobody can answer any more.
+        a.connections.stepCa.patience = 600_000
+        val u = open {
+            a.archive.lock()
+            a.finish()
+            controller.pause().stop().destroy()
+        }
+        until("la fine") { u.isDone }
+        assertEquals("Annullato", u.get())
+        free()
+    }
+
     @Test
     fun refusedInTheBrowser() {
         put(key("browser"), s("s", "ponte"))
@@ -550,7 +592,60 @@ class StepCaTest : TestConnections("stepCa") {
         assertTrue(r.out, r.out.startsWith(no + "invalid_"))
     }
 
+    /** Old servers name only RSA: then JSch first goes through the keys without sending any. */
+    @Test
+    fun twoRounds() {
+        put(key("fisso"), s("s", "fisso"))
+        remember("s", hostPrint())
+        works("s", asksFor)
+        val g = ServerPath.to(a.archive, a.archive.item("s")!!)
+        val ui = Prompts(a.connections, a.archive.item("s")!!, g)
+        val h = g.hops.single()
+        val j = com.jcraft.jsch.JSch()
+        val k = com.jcraft.jsch.KeyPair.load(j, h.key.toByteArray(), null)
+        Ssh(ui, null).Info(h, "", "").identify(j, ui.certs(h), k)
+        val (certificate, plain) = j.identityRepository.identities
+        assertEquals("ssh-ed25519-cert-v01@openssh.com" to "ssh-ed25519", certificate.algName to plain.algName)
+        // The second round: offered, refused, and then nothing more.
+        assertTrue("-cert-" in certificate.algName && certificate.publicKeyBlob != null)
+        assertThrows(RuntimeException::class.java) { plain.algName }
+    }
+
     // ---------- the screens ----------
+    /** What the CA writes doesn't cover the error and its buttons. */
+    @Test
+    fun answerOfTheCa() {
+        put(key("rifiuta"), s("s", "ponte"))
+        remember("s", hostPrint())
+        a.open(a.archive.item("s")!!)
+        until("la password") { waiting.isNotEmpty() }
+        answer(waiting.single(), listOf(password))
+        until("il rifiuto") { shown().any { it.startsWith("La CA ha rifiutato") } }
+        capture("stepca-rifiuto")
+        fun at(t: String) =
+            views()
+                .filterIsInstance<android.widget.TextView>()
+                .first { it.text.startsWith(t) }
+                .let { x -> IntArray(2).also(x::getLocationOnScreen)[1].let { it..it + x.height } }
+        val said = at("Risposta di 127.0.0.1:")
+        assertTrue("$said ${at("La CA ha rifiutato")}", said.last > said.first && said.last < at("La CA ha").first)
+    }
+
+    /** "No" again changes nothing: the session keeps its ordinary key. */
+    @Test
+    fun noToAStepCa() {
+        put(JSONObject(key("fisso").toString()).put("id", "n").put("name", "Mia").apply { remove("stepCa") })
+        put(s("s", "fisso", "keyId" to "n"))
+        a.go(EditPage(a, a.archive.item("s")))
+        settle()
+        touch("Altre opzioni")
+        touch("No")
+        touch("No")
+        touch("Salva")
+        val x = a.archive.item("s")!!
+        assertEquals("key" to "n", x.s("auth") to x.s("keyId"))
+    }
+
     @Test
     fun pages() {
         put(s("s", "fisso", "auth" to "password", "keyId" to ""))

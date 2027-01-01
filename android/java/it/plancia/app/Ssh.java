@@ -609,7 +609,12 @@ public final class Ssh implements Shell {
         }
 
         public String getAlgName() {
-            if (cert != null) return cert.type;
+            if (cert != null) {
+                // JSch looks at the key earlier too, and with old servers it goes through the keys
+                // twice: only what it sends after this counts.
+                info.shown = false;
+                return cert.type;
+            }
             info.signed = false;
             // No server knows the plain key, and a password asked now could get the provisioner's.
             if (info.h.stepCa && info.shown) throw new Stop("Auth fail");
@@ -886,7 +891,7 @@ public final class Ssh implements Shell {
         return words.contains("Auth fail") || words.contains("Too many authentication");
     }
 
-    private final class Info implements UserInfo, UIKeyboardInteractive {
+    final class Info implements UserInfo, UIKeyboardInteractive {
         final Hop h;
         final String target, who;
         String typed;

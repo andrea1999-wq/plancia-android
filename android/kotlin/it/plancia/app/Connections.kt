@@ -26,7 +26,7 @@ class Connections(val m: MainActivity) {
 
     /**
      * Shows a question and waits for the answer off the main thread. null = cancelled, or nobody answered in these
-     * minutes, or it is no longer needed.
+     * minutes, or it is no longer needed, or the app's window is gone.
      */
     fun waitForAnswer(
         minutes: Long = 3,
@@ -37,7 +37,7 @@ class Connections(val m: MainActivity) {
         val d = perform { r.complete(it) }
         m.runOnUiThread { m.ask(d) }
         val end = System.nanoTime() + TimeUnit.MINUTES.toNanos(minutes)
-        while (System.nanoTime() < end && !over()) try {
+        while (System.nanoTime() < end && !over() && !m.isDestroyed) try {
             return r.get(200, TimeUnit.MILLISECONDS)
         } catch (e: TimeoutException) {
             /* not yet */

@@ -191,7 +191,7 @@ class StepCa(private val r: Connections) {
         val o = answer as JSONObject
         val why = o.o("rifiuto") ?: return o
         val said = o.s("detto")
-        if (said.isNotEmpty()) r.m.runOnUiThread { r.m.tell(T.r("Risposta di {0}: {1}", from, said)) }
+        if (said.isNotEmpty()) r.m.runOnUiThread { r.m.tell(T.r("Risposta di {0}: {1}", from, said), true) }
         throw Way.Trouble(why)
     }
 
@@ -223,14 +223,15 @@ class StepCa(private val r: Connections) {
 
     /**
      * Finds the CA: directly, otherwise inside the VPN. In another network a stranger may answer at that address: a way
-     * counts only if the CA that answers is the right one.
+     * counts only if the CA that answers is the right one. A VPN that is always wanted is always used.
      */
     private fun reach(url: String, fp: String, vpn: Vpn.Profile?, ui: Ssh.Ui): Ca {
-        try {
-            return find(Ca(url, null), fp)
-        } catch (e: Exception) {
-            if (vpn == null) throw e
-        }
+        if (vpn == null || !vpn.always)
+            try {
+                return find(Ca(url, null), fp)
+            } catch (e: Exception) {
+                if (vpn == null) throw e
+            }
         val ca = Ca(url, Vpn.acquire(vpn, ui))
         try {
             return find(ca, fp)
@@ -328,6 +329,9 @@ class StepCa(private val r: Connections) {
     }
 
     // ---------- in the browser ----------
+    /** The time for a whole sign-in, in milliseconds. */
+    @Volatile var patience = 600_000L
+
     /** Authorization code with PKCE, as the step program does. */
     private fun browserToken(p: JSONObject, about: String, closed: () -> Boolean): String {
         fun get(url: String, form: String? = null): Pair<String, String> {
@@ -339,6 +343,8 @@ class StepCa(private val r: Connections) {
                 throw Way.Trouble(T.r("{0} non risponde: controlla rete o VPN", site))
             }
         }
+        val end = System.nanoTime() + patience * 1_000_000
+        fun over() = closed() || r.m.isDestroyed || System.nanoTime() > end
         val at = Motore.stepCa("fornitore", "provisioner" to p) as JSONObject
         val described = get(at.s("indirizzo")).first
         val sign = Any()
@@ -350,7 +356,7 @@ class StepCa(private val r: Connections) {
             l.listen(a)
             while (!l.back.isDone) {
                 val yes =
-                    r.waitForAnswer(10, { l.back.isDone || closed() }) {
+                    r.waitForAnswer(10, { l.back.isDone || over() }) {
                         Question(
                             T.r("Accedi nel browser"),
                             a.s("testo") + "\n\n" + about,
@@ -361,7 +367,7 @@ class StepCa(private val r: Connections) {
                     }
                 if (l.back.isDone) break
                 // The lock cancels what is on the screen. But whoever is signing in is in the browser, away from here.
-                if (yes == null && out && !closed() && r.m.archive.state != Archive.State.UNLOCKED) continue
+                if (yes == null && out && !over() && r.m.archive.state != Archive.State.UNLOCKED) continue
                 if (yes == null) throw cancelled()
                 openPage(a.s("pagina"))
                 // Behind the browser Android could freeze the app, and nobody would hear the answer.

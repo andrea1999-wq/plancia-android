@@ -334,10 +334,9 @@ class MainActivity : Activity() {
             if (i == fields.size - 1) v.onImeAction(c) { finish(values) }
         }
         inside.addView(
-            v.row(
+            v.buttons(
                     v.button(T.r("Annulla")) { finish(null) },
                     v.button(d.ok, if (d.danger) Widgets.Kind.RED else Widgets.Kind.FILLED) { finish(values) },
-                    spacing = 10,
                 )
                 .apply { gravity = Gravity.END },
             v.wide(),
@@ -418,7 +417,8 @@ class MainActivity : Activity() {
         notice = null
     }
 
-    fun tell(s: String) {
+    /** `top` = next to an error, which has its place and its buttons at the bottom. */
+    fun tell(s: String, top: Boolean = false) {
         ui.removeCallbacks(hideNotice)
         hideNotice.run()
         notice =
@@ -430,7 +430,9 @@ class MainActivity : Activity() {
             }
         root.addView(
             notice,
-            FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM).apply { setMargins(v.dp(16), 0, v.dp(16), v.dp(96)) },
+            FrameLayout.LayoutParams(-1, -2, if (top) Gravity.TOP else Gravity.BOTTOM).apply {
+                setMargins(v.dp(16), if (top) v.dp(72) else 0, v.dp(16), if (top) 0 else v.dp(96))
+            },
         )
         ui.postDelayed(hideNotice, 5000)
     }

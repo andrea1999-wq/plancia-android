@@ -325,7 +325,8 @@ class EditPage(m: MainActivity, before: JSONObject?) : Page(m) {
                 now?.id ?: "",
                 T.r("Plancia chiede alla tua CA un certificato di breve durata ogni volta che serve."),
             ) {
-                use(it.ifEmpty { null })
+                // "No" again must not take away the session's ordinary key.
+                if (it != (now?.id ?: "")) use(it.ifEmpty { null })
             }
             .apply {
                 val change =
