@@ -45,17 +45,16 @@ interface Fingerprints {
 private val BY_CHANCE = setOf("gruppo", "hostkey", "sicurezza")
 
 /**
- * There is something in both and nothing in common: two vaults, and not one that changed its password. What was deleted
- * is no content, but it still says which vault it was in: that stays forever. The seal of the AI log says nothing:
- * every vault gets one by itself.
+ * Nothing says that these are two states of the same vault: not one entry in common. That holds also after a change of
+ * password, because what was deleted stays as a mark forever. An empty vault isn't harmless: it would take over the
+ * other one, and from then on what is added to either ends up in both. Only if there is nothing in either there is
+ * nothing to keep apart. The same rule as `strangers` in engine/src/vault.rs, with the same cases in ArchiveTest.
  */
-private fun strangers(a: List<JSONObject>, b: List<JSONObject>): Boolean {
-    val both = listOf(a, b).map { l -> l.filter { it.optString("type") != "sigillo" } }
-    if (both.any { l -> l.all { it.optBoolean("deleted") } }) return false
-    val own = both.map { l -> l.filter { it.optString("type") !in BY_CHANCE } }
-    // Where there are only folders, they have to do.
-    val (x, y) = (if (own.any { it.isEmpty() }) both else own).map { l -> l.map { it.optString("id") }.toSet() }
-    return (x intersect y).isEmpty()
+internal fun strangers(a: List<JSONObject>, b: List<JSONObject>): Boolean {
+    // The seal of the AI log is no content, but its id is random too: who shares it is the same vault.
+    fun content(l: List<JSONObject>) = l.any { !it.optBoolean("deleted") && it.optString("type") != "sigillo" }
+    fun random(l: List<JSONObject>) = l.filter { it.optString("type") !in BY_CHANCE }.map { it.optString("id") }.toSet()
+    return (content(a) || content(b)) && (random(a) intersect random(b)).isEmpty()
 }
 
 /**
@@ -258,8 +257,13 @@ class Archive(
         }
         using(Motore.derive(pw, Motore.kdf(f))) { u ->
             val there = Motore.open(f, u)
-            if (e != epoch || state != State.UNLOCKED) return false
-            if (strangers(items, there) && !mix()) {
+            val (mine, salt) =
+                synchronized(mutex) {
+                    if (e != epoch || state != State.UNLOCKED) return false
+                    items to key!!.kdf.kdfId
+                }
+            // With the same salt one was made from the other.
+            if (salt != u.kdf.kdfId && strangers(mine, there) && !mix()) {
                 goBack()
                 return false
             }
@@ -439,7 +443,8 @@ class Archive(
             val f = storage.readDrive()
             val kdf = Motore.kdf(f)
             if (isStale()) return
-            // The password isn't kept here: if it changed on the PC it must be passwordTyped.
+            // The password isn't kept here: if it changed on the PC it must be passwordTyped. So nothing but this very
+            // vault gets any further: one made elsewhere has another salt, even with the same password.
             if (kdf.kdfId != u.kdf.kdfId) throw WrongPassword("")
             val there = Motore.open(f, u)
             if (isStale()) return

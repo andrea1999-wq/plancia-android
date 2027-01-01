@@ -388,13 +388,30 @@ class ArchiveTest {
     // ---------- another vault's file ----------
     private fun deleted(id: String) = v(id, "session", "deleted" to true)
 
-    /** What a vault has by itself, and what two can have with the same name. */
-    private fun common() =
-        listOf(
-            v("sigillo:questo-pc", "sigillo", "key" to "00"),
-            v("gruppo:Clienti", "gruppo", "path" to "Clienti"),
-            v("hk:10.0.0.1:22", "hostkey", "fingerprint" to "SHA256:x"),
-        )
+    private fun seal(of: String) = v("sigillo:$of", "sigillo", "key" to "00")
+
+    private val folder = v("gruppo:Clienti", "gruppo", "path" to "Clienti")
+
+    /** What two vaults can have with the same name. */
+    private val common = listOf(folder, v("hk:10.0.0.1:22", "hostkey", "fingerprint" to "SHA256:x"))
+
+    /** The same as `who_is_a_stranger` in engine/src/store.rs: PC and phone have to agree. */
+    @Test
+    fun whoIsAStranger() {
+        val (a, b) = listOf(s("1"), folder) to listOf(s("2"), folder)
+        assertTrue(strangers(a, b) && strangers(b, a) && !strangers(a, a))
+        // An empty one would become the other; two empty ones have nothing to keep apart.
+        val empty = listOf(emptyList(), listOf(seal("x")), listOf(deleted("2")))
+        for (e in empty) {
+            assertTrue("$e", strangers(a, e) && strangers(e, a))
+            assertTrue("$e", empty.none { strangers(e, it) })
+        }
+        // A seal in common is enough, a folder isn't.
+        assertFalse(strangers(listOf(seal("x"), s("9")), listOf(seal("x"))))
+        assertTrue(strangers(a, listOf(folder)) && strangers(listOf(folder), listOf(folder, s("2"))))
+        // What was deleted there still says that it is the same one.
+        assertFalse(strangers(a, b + deleted("1")))
+    }
 
     /** `here` and `there` with another password. Was it asked whether to merge them, and what came of it? */
     private fun meets(
@@ -422,14 +439,27 @@ class ArchiveTest {
 
     @Test
     fun nothingInCommon() {
-        for (x in listOf(emptyList(), common(), listOf(deleted("z")))) {
-            val (asked, a, _) =
-                meets(listOf(s("a")) + x, listOf(s("b")) + x.filter { !it.optBoolean("deleted") }, false)
-            assertTrue("$x", asked)
-            assertEquals(listOf("a"), a.allOf("session").map { it.name })
+        for ((here, there) in
+            listOf(
+                listOf(s("a")) to listOf(s("b")),
+                listOf(s("a"), seal("qui")) + common to listOf(s("b"), seal("altrove")) + common,
+                listOf(s("a"), deleted("z")) to listOf(s("b")),
+                // One of the two is empty: it would become the other one.
+                emptyList<JSONObject>() to listOf(s("b")),
+                listOf(s("a")) to emptyList(),
+                listOf(s("a")) to listOf(seal("altrove")),
+                listOf(seal("qui")) to listOf(s("b"), seal("altrove")),
+                listOf(deleted("x")) to listOf(s("b")),
+                // Only folders: they could be anybody's.
+                common to listOf(s("b")) + common,
+                listOf(s("a")) + common to common,
+            )) {
+            val (asked, a, _) = meets(here, there, false)
+            assertTrue("$here $there", asked)
+            assertEquals(here.filter { it.kind == "ssh" }.map { it.id }, a.allOf("session").map { it.name })
             assertEquals(Archive.Sync.PASSWORD, a.sync)
         }
-        val (asked, a, d) = meets(listOf(s("a")) + common(), listOf(s("b")) + common(), true)
+        val (asked, a, d) = meets(listOf(s("a")) + common, listOf(s("b")) + common, true)
         assertTrue(asked)
         assertEquals(setOf("a", "b"), a.allOf("session").map { it.name }.toSet())
         assertEquals(setOf("a", "b"), inside(d.drive!!, "altra password").filter { it.length == 1 }.toSet())
@@ -464,23 +494,55 @@ class ArchiveTest {
     /** The same vault after the password was changed, and vaults with nothing to mix. */
     @Test
     fun somethingInCommon() {
-        val folder = v("gruppo:Clienti", "gruppo", "path" to "Clienti")
         for ((here, there) in
             listOf(
                 listOf(s("a")) to listOf(s("a"), s("b")),
                 // Only what was deleted is still in both.
                 listOf(s("a"), s("x")) to listOf(s("b"), deleted("a")),
                 listOf(s("a"), deleted("x")) to listOf(s("b"), deleted("x")),
-                listOf(folder) to listOf(folder, s("b")),
-                // Nothing inside on one side.
-                emptyList<JSONObject>() to listOf(s("b")),
-                listOf(s("a")) to emptyList(),
-                listOf(s("a")) to common().take(1),
-                listOf(deleted("x")) + common().take(1) to listOf(s("b")) + common(),
+                // Only the seal: a vault that had nothing but folders when it came to the phone, and everything since.
+                listOf(seal("pc"), folder) to listOf(seal("pc"), folder, s("b")),
+                listOf(seal("pc"), deleted("x")) to listOf(seal("pc"), s("b")),
+                listOf(seal("pc"), s("a")) to listOf(seal("pc")),
+                // Nothing in either.
+                emptyList<JSONObject>() to emptyList(),
+                listOf(seal("qui")) to emptyList(),
+                listOf(seal("qui"), deleted("x")) to listOf(seal("altrove"), deleted("y")),
             )) {
             val (asked, a, _) = meets(here, there, false)
             assertFalse("$here $there", asked)
             assertEquals(Archive.Sync.OK, a.sync)
+        }
+    }
+
+    /** A sync doesn't ask, so it must not find anything to ask: what isn't this very vault stays where it is. */
+    @Test
+    fun aSyncNeverMixes() {
+        // Another vault with the same password: made elsewhere, it has a salt of its own.
+        for ((here, there) in
+            listOf(
+                listOf(s("a")) to listOf(s("b")),
+                listOf(s("a")) to emptyList(),
+                emptyList<JSONObject>() to listOf(s("b")),
+                common to listOf(s("b")) + common,
+            )) {
+            val (a, d, _) = archive(here)
+            d.drive = Motore.seal(there, key("cavallo blu"))
+            val before = listOf(d.phone, d.drive, "${d.writes}")
+            a.syncNow()
+            a.lock()
+            // Nor after unlocking, with the password just typed.
+            a.unlock("cavallo blu".toByteArray())
+            assertEquals(Archive.Sync.PASSWORD, a.sync)
+            assertEquals(before, listOf(d.phone, d.drive, "${d.writes}"))
+            assertFalse(a.relink("cavallo blu".toByteArray()))
+            assertEquals(before, listOf(d.phone, d.drive, "${d.writes}"))
+            assertEquals(here.filter { it.kind == "ssh" }.map { it.id }, a.allOf("session").map { it.id })
+            // The same salt is the same vault, whatever is in it. Also if it comes back while the password is typed.
+            d.drive = Motore.seal(listOf(s("c")), Motore.derive("cavallo blu".toByteArray(), Motore.kdf(d.phone!!)))
+            assertTrue(a.relink("cavallo blu".toByteArray()) { throw AssertionError("chiesto") })
+            assertEquals(Archive.Sync.OK, a.sync)
+            assertNotNull(a.item("c"))
         }
     }
 
