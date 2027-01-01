@@ -220,6 +220,20 @@ class ServerList(m: MainActivity) : Page(m) {
         fill()
     }
 
+    /** The file has nothing in common with this vault: only the user knows what he wants. */
+    private fun mix() =
+        m.connections.waitForAnswer(over = { a.state != Archive.State.UNLOCKED }) {
+            Question(
+                T.r("Unire con questo file?"),
+                T.r(
+                    "In questo file c'è un archivio che non ha niente in comune con quello aperto: sembra un altro. Se unisci, i contenuti si mescolano qui e nel file."
+                ),
+                ok = T.r("Unisci"),
+                danger = true,
+                outcome = it,
+            )
+        } != null
+
     private fun trouble(s: Archive.Sync): View {
         val d =
             if (s == Archive.Sync.PASSWORD) {
@@ -229,12 +243,12 @@ class ServerList(m: MainActivity) : Page(m) {
                     val p = v.take(pw)
                     m.onArchive({
                         try {
-                            a.relink(p)
+                            a.relink(p, ::mix)
                         } finally {
                             p.fill(0)
                         }
                     }) {
-                        m.tell(T.r("Password aggiornata"))
+                        if (it) m.tell(T.r("Password aggiornata"))
                     }
                 }
                 v.onImeAction(pw, ::go)

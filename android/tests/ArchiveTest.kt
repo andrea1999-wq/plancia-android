@@ -1,6 +1,7 @@
 package it.plancia.app
 
-import java.util.concurrent.Executor
+import java.util.Collections
+import java.util.concurrent.*
 import org.json.JSONObject
 import org.junit.Assert.*
 import org.junit.Test
@@ -13,17 +14,24 @@ import org.robolectric.annotation.Config
 @Config(sdk = [35])
 class ArchiveTest {
     private class FakeStorage(var phone: String?, var drive: String?) : Storage {
-        var broken = false
+        @Volatile var broken = false
         var writes = 0
+        /** What happens in the middle of a save, and while the drive is being read. */
+        @Volatile var onSave = {}
+        @Volatile var onRead = {}
 
         override fun read() = phone
 
         override fun save(t: String) {
+            onSave()
             if (broken) throw Exception("disco pieno")
             phone = t
         }
 
-        override fun readDrive() = drive ?: throw Exception("niente rete")
+        override fun readDrive(): String {
+            onRead()
+            return drive ?: throw Exception("niente rete")
+        }
 
         override fun writeDrive(t: String) {
             writes++
@@ -154,6 +162,266 @@ class ArchiveTest {
         assertEquals(Archive.Sync.ERROR, a.sync)
         assertEquals("niente rete", a.message)
         assertNotNull(a.item("c"))
+    }
+
+    // ---------- the phone doesn't wait for the drive ----------
+    /** As in the app: one thread for the drive, one for the phone. */
+    private inner class Busy(vararg items: JSONObject) {
+        val d = FakeStorage(null, Motore.seal(items.toList(), key("cavallo blu")))
+        private val drive = Executors.newSingleThreadExecutor()
+        private val phone = Executors.newSingleThreadExecutor()
+        val a = Archive(d, FingerprintSensor(), drive, phone) {}
+        val outcomes: MutableList<String?> = Collections.synchronizedList(ArrayList())
+
+        init {
+            a.start()
+            a.adopt("cavallo blu".toByteArray())
+        }
+
+        fun later(perform: () -> Unit) = drive.execute(perform)
+
+        fun put(x: JSONObject) = a.put(x) { outcomes += it }
+
+        /** Whoever asked is told a moment after the save. */
+        fun told(vararg what: String?) {
+            val end = System.currentTimeMillis() + 20000
+            while (outcomes.size < what.size && System.currentTimeMillis() < end) Thread.sleep(5)
+            assertEquals(what.toList(), outcomes.toList())
+        }
+
+        /** Everything that was still under way is over. */
+        fun end() =
+            listOf(drive, phone).forEach {
+                it.shutdown()
+                assertTrue(it.awaitTermination(20, TimeUnit.SECONDS))
+            }
+
+        fun onPhone(pw: String = "cavallo blu") = inside(d.phone!!, pw)
+    }
+
+    private fun inside(f: String, pw: String) =
+        Motore.open(f, Motore.derive(pw.toByteArray(), Motore.kdf(f)))
+            .filter { !it.optBoolean("deleted") }
+            .map { it.name }
+            .toSet()
+
+    /** Stops the first who passes, and says so. */
+    private class Gate : () -> Unit {
+        private val came = CountDownLatch(1)
+        private val open = CountDownLatch(1)
+
+        override fun invoke() {
+            came.countDown()
+            assertTrue(open.await(20, TimeUnit.SECONDS))
+        }
+
+        fun waits() = assertTrue(came.await(20, TimeUnit.SECONDS))
+
+        fun open() = open.countDown()
+
+        fun openSoon() = Thread {
+            Thread.sleep(300)
+            open()
+        }
+            .start()
+    }
+
+    @Test
+    fun savedWhileTheDriveIsSlow() {
+        val x = Busy(s("a"))
+        val gate = Gate()
+        x.d.onRead = gate
+        x.later { x.a.syncNow() }
+        gate.waits()
+        val first = CompletableFuture<String?>()
+        x.a.put(s("nuova")) { first.complete(it) }
+        assertNull(first.get(10, TimeUnit.SECONDS))
+        assertEquals(setOf("a", "nuova"), x.onPhone())
+        // Changed and locked at once.
+        x.put(s("dopo"))
+        x.a.lock(true)
+        assertEquals(setOf("a", "nuova", "dopo"), x.onPhone())
+        x.told(null)
+        assertEquals(Archive.State.LOCKED, x.a.state)
+        // The one that was waiting writes nowhere any more, neither here nor on the drive.
+        val phone = x.d.phone
+        gate.open()
+        x.end()
+        assertEquals(phone to 0, x.d.phone to x.d.writes)
+        // And the next time the drive has it too.
+        val b = Archive(x.d, FingerprintSensor(), direct) {}
+        b.start()
+        b.unlock("cavallo blu".toByteArray())
+        assertEquals(setOf("a", "nuova", "dopo"), inside(x.d.drive!!, "cavallo blu"))
+    }
+
+    /** Locked so soon that nobody has had the time to write anything: the lock does it. */
+    @Test
+    fun lockedBeforeItsTurn() {
+        val d = FakeStorage(null, Motore.seal(listOf(s("a"), s("b")), key("cavallo blu")))
+        val jobs = ArrayList<Runnable>()
+        val a = Archive(d, FingerprintSensor(), { jobs += it }, { jobs += it }) {}
+        a.start()
+        a.adopt("cavallo blu".toByteArray())
+        val outcomes = ArrayList<String?>()
+        a.put(s("nuova")) { outcomes += it }
+        a.remove("b") { outcomes += it }
+        a.lock()
+        assertEquals(setOf("a", "nuova"), inside(d.phone!!, "cavallo blu"))
+        assertEquals(listOf<String?>(null, null), outcomes)
+        val phone = d.phone
+        jobs.forEach { it.run() }
+        assertEquals(phone to 0, d.phone to d.writes)
+        assertEquals(2, outcomes.size)
+    }
+
+    /** What comes from the drive is being written, and meanwhile something is changed: nothing of either is lost. */
+    @Test
+    fun savedWhileMerging() {
+        for (locks in listOf(false, true)) {
+            val x = Busy(s("a"), s("b"))
+            val kdf = Motore.kdf(x.d.drive!!)
+            x.d.drive =
+                Motore.seal(listOf(s("a"), s("b"), s("dal-pc")), Motore.derive("cavallo blu".toByteArray(), kdf))
+            val gate = Gate()
+            x.d.onSave = gate
+            x.later { x.a.syncNow() }
+            gate.waits()
+            x.put(s("nuova"))
+            x.a.remove("b") { x.outcomes += it }
+            gate.openSoon()
+            val all = setOf("a", "dal-pc", "nuova")
+            if (locks) {
+                x.a.lock()
+                assertEquals(all, x.onPhone())
+            }
+            x.end()
+            assertEquals(all, x.onPhone())
+            x.told(null, null)
+            if (!locks) assertEquals(all, x.a.allOf("session").map { it.name }.toSet())
+        }
+    }
+
+    /** The same while the vault moves to the new password: nothing goes back to the old one. */
+    @Test
+    fun savedWhileThePasswordChanges() {
+        val x = Busy(s("a"))
+        x.d.drive = Motore.seal(listOf(s("a"), s("dal-pc")), key("nuova password"))
+        val gate = Gate()
+        x.d.onSave = gate
+        x.later { x.a.relink("nuova password".toByteArray()) }
+        gate.waits()
+        x.put(s("nuova"))
+        gate.openSoon()
+        x.a.lock()
+        assertEquals(setOf("a", "dal-pc", "nuova"), x.onPhone("nuova password"))
+        x.end()
+        assertEquals(setOf("a", "dal-pc", "nuova"), x.onPhone("nuova password"))
+        x.told(null)
+    }
+
+    /** The phone can't save: whoever asked is told, locked or not, and nothing is left halfway. */
+    @Test
+    fun notSaved() {
+        val x = Busy(s("a"))
+        val before = x.d.phone
+        x.d.broken = true
+        val gate = Gate()
+        x.d.onSave = gate
+        x.put(s("a").put("name", "uno"))
+        gate.waits()
+        x.put(s("a").put("name", "due"))
+        x.put(s("b"))
+        gate.openSoon()
+        x.a.lock()
+        x.told(*Array(3) { "disco pieno" })
+        x.d.onSave = {}
+        x.a.unlock("cavallo blu".toByteArray())
+        assertEquals(listOf("a"), x.a.allOf("session").map { it.name })
+        x.put(s("a").put("name", "uno"))
+        x.put(s("a").put("name", "due"))
+        x.end()
+        x.told(*Array(5) { "disco pieno" })
+        assertEquals(listOf("a"), x.a.allOf("session").map { it.name })
+        assertEquals(before to 0, x.d.phone to x.d.writes)
+    }
+
+    // ---------- another vault's file ----------
+    private fun deleted(id: String) = v(id, "session", "deleted" to true)
+
+    /** What a vault has by itself, and what two can have with the same name. */
+    private fun common() =
+        listOf(
+            v("sigillo:questo-pc", "sigillo", "key" to "00"),
+            v("gruppo:Clienti", "gruppo", "path" to "Clienti"),
+            v("hk:10.0.0.1:22", "hostkey", "fingerprint" to "SHA256:x"),
+        )
+
+    /** `here` and `there` with another password. Was it asked whether to merge them, and what came of it? */
+    private fun meets(
+        here: List<JSONObject>,
+        there: List<JSONObject>,
+        answer: Boolean,
+    ): Triple<Boolean, Archive, FakeStorage> {
+        val (a, d, _) = archive(here)
+        d.drive = Motore.seal(there, key("altra password"))
+        var asked = false
+        val before = listOf(d.phone, d.drive, "${d.writes}")
+        a.syncNow()
+        // Without the password nothing gets here or there.
+        assertEquals(Archive.Sync.PASSWORD, a.sync)
+        assertEquals(before, listOf(d.phone, d.drive, "${d.writes}"))
+        val merged =
+            a.relink("altra password".toByteArray()) {
+                asked = true
+                answer
+            }
+        assertEquals(!asked || answer, merged)
+        if (!merged) assertEquals(before, listOf(d.phone, d.drive, "${d.writes}"))
+        return Triple(asked, a, d)
+    }
+
+    @Test
+    fun nothingInCommon() {
+        for (x in listOf(emptyList(), common(), listOf(deleted("z")))) {
+            val (asked, a, _) =
+                meets(listOf(s("a")) + x, listOf(s("b")) + x.filter { !it.optBoolean("deleted") }, false)
+            assertTrue("$x", asked)
+            assertEquals(listOf("a"), a.allOf("session").map { it.name })
+            assertEquals(Archive.Sync.PASSWORD, a.sync)
+        }
+        val (asked, a, d) = meets(listOf(s("a")) + common(), listOf(s("b")) + common(), true)
+        assertTrue(asked)
+        assertEquals(setOf("a", "b"), a.allOf("session").map { it.name }.toSet())
+        assertEquals(setOf("a", "b"), inside(d.drive!!, "altra password").filter { it.length == 1 }.toSet())
+        // Without an answer it isn't merged.
+        val (b, e, _) = archive(listOf(s("a")))
+        e.drive = Motore.seal(listOf(s("b")), key("altra password"))
+        assertFalse(b.relink("altra password".toByteArray()))
+        assertNull(b.item("b"))
+    }
+
+    /** The same vault after the password was changed, and vaults with nothing to mix. */
+    @Test
+    fun somethingInCommon() {
+        val folder = v("gruppo:Clienti", "gruppo", "path" to "Clienti")
+        for ((here, there) in
+            listOf(
+                listOf(s("a")) to listOf(s("a"), s("b")),
+                // Only what was deleted is still in both.
+                listOf(s("a"), s("x")) to listOf(s("b"), deleted("a")),
+                listOf(s("a"), deleted("x")) to listOf(s("b"), deleted("x")),
+                listOf(folder) to listOf(folder, s("b")),
+                // Nothing inside on one side.
+                emptyList<JSONObject>() to listOf(s("b")),
+                listOf(s("a")) to emptyList(),
+                listOf(s("a")) to common().take(1),
+                listOf(deleted("x")) + common().take(1) to listOf(s("b")) + common(),
+            )) {
+            val (asked, a, _) = meets(here, there, false)
+            assertFalse("$here $there", asked)
+            assertEquals(Archive.Sync.OK, a.sync)
+        }
     }
 
     @Test

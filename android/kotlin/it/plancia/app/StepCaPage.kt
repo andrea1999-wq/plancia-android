@@ -196,13 +196,13 @@ class StepCaPage(
             }
         val o = JSONObject((old ?: JSONObject().put("id", UUID.randomUUID().toString())).toString()).put("type", "key")
         for (k in n.keys()) if (n.isNull(k)) o.remove(k) else o.put(k, n.get(k))
-        a.put(o) { e -> m.runOnUiThread { if (e != null) says(e) else finish(o.id) } }
+        a.put(o) { e -> m.saved(this, e, ::says) { finish(o.id) } }
     }
 
     private fun remove(id: String) {
         if (a.allOf("session").any { it.s("keyId") == id && it.s("auth") == "key" })
             return says(T.r("La chiave è usata da almeno una sessione"))
-        a.remove(id) { e -> m.runOnUiThread { if (e != null) says(e) else finish(null) } }
+        a.remove(id) { e -> m.saved(this, e, ::says) { finish(null) } }
     }
 
     private fun finish(id: String?) {

@@ -7,6 +7,9 @@ import java.security.SecureRandom
 import java.util.concurrent.*
 import org.json.*
 
+/** A file on the drive: its address and its name. */
+class DriveFile(val uri: String, val name: String)
+
 /**
  * A vault of this phone. The first one has no id: it is where it has always been, and an earlier version of Plancia
  * still finds it. The others have a folder each. `entry` = its line in the list.
@@ -33,8 +36,11 @@ class Vault(c: Context, private val p: Preferences, @Volatile var entry: JSONObj
     val uri
         get() = if (id.isEmpty()) p.uri else entry.s("uri")
 
+    /** Chosen in its place. As long as nobody knows whether this vault is in it, the one above stays. */
+    @Volatile var next: DriveFile? = null
+    /** The name of the one in use, the chosen one included. */
     val fileName
-        get() = if (id.isEmpty()) p.fileName else entry.s("file")
+        get() = next?.name ?: if (id.isEmpty()) p.fileName else entry.s("file")
 }
 
 /**
@@ -45,6 +51,8 @@ class Vault(c: Context, private val p: Preferences, @Volatile var entry: JSONObj
 class Vaults(private val c: Context, private val p: Preferences) {
     private val list = File(c.filesDir, "archivi.json")
     private val known = HashMap<String, Vault>()
+    /** Those off the list too. */
+    private var ids: Set<String> = emptySet()
     private var last = ""
     /** This window has made way for another vault: what is still under way for it must not write any more. */
     private var over = false
@@ -108,6 +116,7 @@ class Vaults(private val c: Context, private val p: Preferences) {
 
     private fun show(b: JSONObject) {
         last = b.s("last")
+        ids = entries(b).map { it.s("id") }.toSet()
         all =
             entries(b)
                 .filter { it.s("id").isEmpty() || !it.optBoolean("hidden") }
@@ -173,13 +182,14 @@ class Vaults(private val c: Context, private val p: Preferences) {
         return Vault(c, p, entry(id, n).put("color", color), true)
     }
 
-    /** The one being added, if the window is made again in the meantime. */
-    fun again(entry: String) = runCatching {
-        JSONObject(entry)
+    /**
+     * The one being added, if the window is made again in the meantime. Android may have kept this from before it was
+     * finished: then it is one like the others, and perhaps already off the list.
+     */
+    fun again(entry: String): Vault? {
+        val e = runCatching { JSONObject(entry) }.getOrNull()?.takeIf { ID.matches(it.s("id")) } ?: return null
+        return all.find { it.id == e.s("id") } ?: if (e.s("id") in ids) null else Vault(c, p, e, true)
     }
-        .getOrNull()
-        ?.takeIf { ID.matches(it.s("id")) }
-        ?.let { Vault(c, p, it, true) }
 
     fun edit(v: Vault, name: String, color: String) = change { l, _ ->
         l.of(v).put("name", goodName(l, v.id, name)).put("color", color)
@@ -250,7 +260,8 @@ class Vaults(private val c: Context, private val p: Preferences) {
 
     /**
      * Refuses a file that is already another vault's: their servers would mix. The same file can have another address,
-     * but inside it has the same salt. The password may have changed on the PC: then only the drive has the new one.
+     * but inside it has the same salt, and so has a copy. The password may have changed on the PC: then only the drive
+     * has the new one.
      */
     fun free(v: Vault, uri: String, t: String?) {
         val salt = salt(t)
@@ -263,10 +274,8 @@ class Vaults(private val c: Context, private val p: Preferences) {
         val others = all.filter { it.id != v.id }
         // A copy of this very vault, back on the list without a file on the drive, takes nothing away from it.
         val mine = salt != null && salt == salt(v)
-        (others.find { it.uri == uri }
-                ?: salt?.let { s ->
-                    others.find { salt(it) == s && !(mine && it.uri.isEmpty()) } ?: others.find { salt(there(it)) == s }
-                })
+        others
+            .find { it.uri == uri }
             ?.let {
                 throw Exception(
                     T.r(
@@ -275,6 +284,56 @@ class Vaults(private val c: Context, private val p: Preferences) {
                     )
                 )
             }
+        if (salt == null) return
+        (others.find { salt(it) == salt && !(mine && it.uri.isEmpty()) } ?: others.find { salt(there(it)) == salt })
+            ?.let {
+                throw Exception(
+                    T.r(
+                        "In questo file c'è l'archivio \"{0}\", che hai già qui. Se ne vuoi una copia separata, cambia prima la password principale di uno dei due",
+                        it.name,
+                    )
+                )
+            }
+    }
+
+    /**
+     * Chosen by the user, `t` = what is in it if it can be read. It is the vault's at once if that is certain: there is
+     * nothing of the vault here yet, or the salt is the same. Otherwise only the password says what is in it. Android's
+     * permission lasts beyond a restart only if it is taken here.
+     */
+    fun choose(v: Vault, f: DriveFile, t: String?) {
+        val certain = !v.file.exists() || f.uri == v.uri || t != null && salt(t) == salt(v)
+        val before = v.next
+        synchronized(LOCK) {
+            check()
+            hold(Uri.parse(f.uri))
+            if (certain) link(v, f.uri, f.name)
+            v.next = if (certain) null else f
+        }
+        if (before != null && before.uri != f.uri) letGo(before.uri)
+    }
+
+    /** The one chosen last is the vault's. */
+    fun keep(v: Vault) {
+        val f = v.next ?: return
+        link(v, f.uri, f.name)
+        v.next = null
+    }
+
+    /** It isn't: the one of before is in use again. */
+    fun back(v: Vault) {
+        val f = v.next ?: return
+        v.next = null
+        letGo(f.uri)
+    }
+
+    private fun hold(u: Uri) {
+        val read = Intent.FLAG_GRANT_READ_URI_PERMISSION
+        try {
+            c.contentResolver.takePersistableUriPermission(u, read or Intent.FLAG_GRANT_WRITE_URI_PERMISSION)
+        } catch (e: SecurityException) {
+            c.contentResolver.takePersistableUriPermission(u, read)
+        }
     }
 
     /** From now on this is the vault's file on the drive. */
@@ -291,14 +350,23 @@ class Vaults(private val c: Context, private val p: Preferences) {
         if (before != uri) letGo(before)
     }
 
-    /** Gives back the permission for a file that no vault uses. */
-    fun letGo(uri: String) {
-        val used = runCatching { synchronized(LOCK) { entries(read()).map { it.s("uri") } + p.uri } }.getOrNull()
-        if (used == null || uri in used) return
-        for (x in c.contentResolver.persistedUriPermissions.filter { it.uri.toString() == uri }) runCatching {
-            val read = if (x.isReadPermission) Intent.FLAG_GRANT_READ_URI_PERMISSION else 0
-            val write = if (x.isWritePermission) Intent.FLAG_GRANT_WRITE_URI_PERMISSION else 0
-            c.contentResolver.releasePersistableUriPermission(x.uri, read or write)
+    /** Those of the vaults off the list too. Null = the list can't be read, and so nobody knows. */
+    private fun used(): List<String>? = runCatching {
+        val l = if (list.exists()) JSONObject(list.readText()).getJSONArray("vaults") else JSONArray()
+        (0 until l.length()).mapNotNull(l::optJSONObject).map { it.s("uri") } + p.uri
+    }
+        .getOrNull()
+
+    /** Gives back the permission for a file that no vault uses. Null = for every one of these. */
+    fun letGo(uri: String?) {
+        synchronized(LOCK) {
+            val used = used() ?: return
+            val held = c.contentResolver.persistedUriPermissions
+            for (x in held.filter { "${it.uri}" !in used && (uri == null || "${it.uri}" == uri) }) {
+                val read = if (x.isReadPermission) Intent.FLAG_GRANT_READ_URI_PERMISSION else 0
+                val write = if (x.isWritePermission) Intent.FLAG_GRANT_WRITE_URI_PERMISSION else 0
+                runCatching { c.contentResolver.releasePersistableUriPermission(x.uri, read or write) }
+            }
         }
     }
 

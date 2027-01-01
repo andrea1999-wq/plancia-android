@@ -41,6 +41,8 @@ class MainActivity : Activity() {
     val openSessions = ArrayList<OpenSession>()
     private val ui = Handler(Looper.getMainLooper())
     private val queue = Executors.newSingleThreadExecutor()
+    /** Only for what is written on the phone: it doesn't wait for the drive. */
+    private val pen = Executors.newSingleThreadExecutor()
     private lateinit var root: FrameLayout
     private lateinit var below: FrameLayout
     private lateinit var above: FrameLayout
@@ -79,10 +81,12 @@ class MainActivity : Activity() {
         applyLanguage()
         vaults = Vaults(this, prefs)
         vault = b?.getString(ADDING)?.let(vaults::again) ?: vaults.chosen(b?.getString(VAULT))
+        // What was chosen for one that was never finished, if the app was closed in the middle.
+        if (!vault.isNew) vaults.letGo(null)
         Vpn.home = vault.home.path
         disk = Disk(this, vaults, vault)
         fingerprints = FingerprintSensor(this, vault) { if (vaults.several) vault.name else null }
-        archive = Archive(disk, fingerprints, queue) { refresh() }
+        archive = Archive(disk, fingerprints, queue, pen) { refresh() }
         archive.onLock = connections.stepCa::forgetAll
         // If this can't be written down, only the vault that opens next time is another one.
         archive.onOpen = { runCatching { vaults.opened(vault) } }
@@ -148,6 +152,14 @@ class MainActivity : Activity() {
         then: (R) -> Unit,
     ) {
         queue.execute { runNow(perform, onError, then) }
+    }
+
+    /**
+     * The outcome of a save, `e` = why it failed. That is said on the page that asked; if the page has gone or is
+     * going, over what has taken its place.
+     */
+    fun saved(p: Page, e: String?, onError: (String) -> Unit, then: () -> Unit) = runOnUiThread {
+        if (e == null) then() else if (p === top && archive.state == Archive.State.UNLOCKED) onError(e) else tell(e)
     }
 
     /** A job that may take long: it must not hold target the saves. */
@@ -602,9 +614,13 @@ class MainActivity : Activity() {
     }
 
     override fun onDestroy() {
+        // The next window can be for the same vault: what was changed is written now, and nothing after this.
+        archive.close()
+        vaults.close()
         ui.removeCallbacksAndMessages(null)
         end()
         queue.shutdown()
+        pen.shutdown()
         super.onDestroy()
     }
 

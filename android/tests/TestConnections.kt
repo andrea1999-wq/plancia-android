@@ -63,6 +63,16 @@ abstract class TestConnections(servers: String) {
             CompletableFuture<Unit>()
                 .also { f -> a.onArchive({}) { f.complete(Unit) } }
                 .let { f -> while (!f.isDone) Shadows.shadowOf(Looper.getMainLooper()).idle() }
+            written(a)
+        }
+        Shadows.shadowOf(Looper.getMainLooper()).idle()
+    }
+
+    /** What was changed is on the phone, and whoever asked has been told. */
+    protected fun written(x: MainActivity) {
+        MainActivity::class.java.getDeclaredField("pen").run {
+            isAccessible = true
+            (get(x) as ExecutorService).submit {}.get()
         }
     }
 
@@ -116,14 +126,13 @@ abstract class TestConnections(servers: String) {
     protected fun connect(id: String, answer: (Question) -> List<String>? = { listOf() }): Result {
         val asked = ArrayList<Question>()
         val x = a.archive.item(id)!!
-        val r =
-            CompletableFuture.supplyAsync {
-                try {
-                    a.connections.runRemote(x, "echo x$((6*7))", 20).out.trim()
-                } catch (e: Exception) {
-                    e.message ?: e.toString()
-                }
+        val r = CompletableFuture.supplyAsync {
+            try {
+                a.connections.runRemote(x, "echo x$((6*7))", 20).out.trim()
+            } catch (e: Exception) {
+                e.message ?: e.toString()
             }
+        }
         val end = System.currentTimeMillis() + 60000
         while (!r.isDone) {
             assertTrue("troppo tempo: $asked", System.currentTimeMillis() < end)

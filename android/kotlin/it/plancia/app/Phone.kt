@@ -94,9 +94,16 @@ class Disk(private val c: Context, private val vaults: Vaults, private val vault
 
     override fun save(t: String) = vaults.save(vault, t)
 
-    override fun readDrive() = vaults.readDrive(vault.uri)
+    override fun readDrive() = vaults.readDrive(vault.next?.uri ?: vault.uri)
 
-    override fun check(t: String) = vaults.free(vault, vault.uri, t)
+    override fun check(t: String) = vaults.free(vault, vault.next?.uri ?: vault.uri, t)
+
+    override val undecided
+        get() = vault.next != null
+
+    override fun keep() = vaults.keep(vault)
+
+    override fun back() = vaults.back(vault)
 
     override fun writeDrive(t: String) {
         val u = Uri.parse(vault.uri)
@@ -114,25 +121,12 @@ class Disk(private val c: Context, private val vaults: Vaults, private val vault
         }
     }
 
-    /**
-     * Keeps the permission on the chosen file after a restart too. If the file is another vault's nothing changes. What
-     * can't be read now is looked at before it is used.
-     */
+    /** If the file is another vault's nothing changes. What can't be read now is looked at before it is used. */
     fun picked(u: Uri) {
-        val read = Intent.FLAG_GRANT_READ_URI_PERMISSION
-        try {
-            c.contentResolver.takePersistableUriPermission(u, read or Intent.FLAG_GRANT_WRITE_URI_PERMISSION)
-        } catch (e: SecurityException) {
-            c.contentResolver.takePersistableUriPermission(u, read)
-        }
-        val uri = u.toString()
-        try {
-            vaults.free(vault, uri, runCatching { vaults.readDrive(uri) }.getOrNull())
-            vaults.link(vault, uri, c.contentResolver.column(u, OpenableColumns.DISPLAY_NAME) ?: "archivio")
-        } catch (e: Exception) {
-            vaults.letGo(uri)
-            throw e
-        }
+        val f = DriveFile("$u", c.contentResolver.column(u, OpenableColumns.DISPLAY_NAME) ?: "archivio")
+        val t = runCatching { vaults.readDrive(f.uri) }.getOrNull()
+        vaults.free(vault, f.uri, t)
+        vaults.choose(vault, f, t)
     }
 }
 

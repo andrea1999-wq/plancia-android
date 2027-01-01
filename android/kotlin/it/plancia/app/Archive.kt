@@ -14,6 +14,16 @@ interface Storage {
     /** Refuses what was read from the drive if it is another vault's. */
     fun check(t: String) {}
 
+    /** A file was chosen, and nobody knows yet whether this vault is in it: so far only `readDrive` uses it. */
+    val undecided
+        get() = false
+
+    /** It is: from now on that is the vault's file. */
+    fun keep() {}
+
+    /** It isn't: the one of before stays. */
+    fun back() {}
+
     fun writeDrive(t: String)
 }
 
@@ -30,15 +40,33 @@ interface Fingerprints {
     fun turnOff()
 }
 
+/** Named after a folder or an address: two vaults can have the same by chance. */
+private val BY_CHANCE = setOf("gruppo", "hostkey", "sicurezza")
+
+/**
+ * There is something in both and nothing in common: two vaults, and not one that changed its password. What was deleted
+ * is no content, but it still says which vault it was in: that stays forever. The seal of the AI log says nothing:
+ * every vault gets one by itself.
+ */
+private fun strangers(a: List<JSONObject>, b: List<JSONObject>): Boolean {
+    val both = listOf(a, b).map { l -> l.filter { it.optString("type") != "sigillo" } }
+    if (both.any { l -> l.all { it.optBoolean("deleted") } }) return false
+    val own = both.map { l -> l.filter { it.optString("type") !in BY_CHANCE } }
+    // Where there are only folders, they have to do.
+    val (x, y) = (if (own.any { it.isEmpty() }) both else own).map { l -> l.map { it.optString("id") }.toSet() }
+    return (x intersect y).isEmpty()
+}
+
 /**
  * A copy on the phone that can always be used, merged with the file on the drive entry by entry: same logic as the PC.
- * `queue` does one job at a time. The entries are JSON just as they arrive: what this version doesn't know stays as it
- * is, and they are never changed in place.
+ * `background` does one job at a time and may have to wait for the drive, `local` only writes on the phone. The entries
+ * are JSON just as they arrive: what this version doesn't know stays as it is, and they are never changed in place.
  */
 class Archive(
     private val storage: Storage,
     private val fingerprints: Fingerprints,
     private val background: Executor,
+    private val local: Executor = background,
     private val onChange: () -> Unit,
 ) : Items {
     enum class State {
@@ -84,6 +112,13 @@ class Archive(
     @Volatile private var epoch = 0
     private var over = false
     private val mutex = Any()
+    /** Held by whoever writes on the phone, before `mutex`. Nobody waits for the drive or for the user with it. */
+    private val paper = Any()
+
+    /** Changed by hand, and not on the phone yet. */
+    private class Change(val now: JSONObject, val before: JSONObject?, val outcome: (String?) -> Unit)
+
+    private var unsaved: List<Change> = emptyList()
 
     fun checkFingerprint() {
         fingerprint = text?.let { runCatching { fingerprints.state(Motore.kdf(it).kdfId) }.getOrDefault("no") } ?: "no"
@@ -204,62 +239,146 @@ class Archive(
         }
     }
 
-    /** After the password was changed on the PC. */
-    fun relink(pw: ByteArray) {
+    /**
+     * After the password was changed on the PC. `mix` = the file seems to be another vault's: asks whether to merge
+     * them all the same. False = it wasn't to be, and nothing has changed.
+     */
+    fun relink(pw: ByteArray, mix: () -> Boolean = { false }): Boolean {
         val e = epoch
         val f = storage.readDrive()
-        storage.check(f)
+        try {
+            storage.check(f)
+        } catch (x: Exception) {
+            goBack()
+            throw x
+        }
         using(Motore.derive(pw, Motore.kdf(f))) { u ->
             val there = Motore.open(f, u)
-            if (e != epoch || state != State.UNLOCKED) return
-            val before = items
-            val m = Motore.merge(before, there).items
-            save(m, u)
-            if (!put(e, before, m, u)) return
+            if (e != epoch || state != State.UNLOCKED) return false
+            if (strangers(items, there) && !mix()) {
+                goBack()
+                return false
+            }
+            if (e != epoch) return false
+            // Should the app end in between, only the password is asked for again.
+            storage.keep()
+            telling { write(e, it, there, u) } ?: return false
             passwordTyped(u)
             syncNow()
+            return true
         }
     }
 
-    /** `onPurpose` = the user asked for it. It takes effect at once, from any thread. */
+    private fun goBack() {
+        storage.back()
+        syncNow()
+    }
+
+    /**
+     * `onPurpose` = the user asked for it. From any thread, and at once: what was changed by hand is written first, but
+     * that waits for the phone only and never for the drive.
+     */
     fun lock(onPurpose: Boolean = false) {
-        synchronized(mutex) {
-            if (state != State.UNLOCKED) return
-            mayOffer = !onPurpose
-            epoch++
-            keep(null)
-            items = emptyList()
-            state = State.LOCKED
+        var open: Boolean? = null
+        telling { told ->
+            synchronized(paper) {
+                while (open == null) {
+                    runCatching { write(epoch, told) }
+                    open = shut(onPurpose)
+                }
+            }
         }
+        if (open == false) return
         onLock()
         checkFingerprint()
         onChange()
     }
 
-    /** Another vault takes its place: a job still under way must not open this one again. */
+    /** Was it open? Null = something was changed a moment ago: that comes first. */
+    private fun shut(onPurpose: Boolean): Boolean? =
+        synchronized(mutex) {
+            if (unsaved.isNotEmpty()) return null
+            if (state != State.UNLOCKED) return false
+            mayOffer = !onPurpose
+            epoch++
+            keep(null)
+            items = emptyList()
+            state = State.LOCKED
+            true
+        }
+
+    /** Another vault takes its place: nothing is written here any more, and a job under way must not open it again. */
     fun close() {
         synchronized(mutex) { over = true }
         lock()
     }
 
     // ---------- changes ----------
-    private fun save(v: List<JSONObject>, u: VaultKey) {
-        val t = Motore.seal(v, u)
-        storage.save(t)
-        text = t
+    private fun save(v: List<JSONObject>, u: VaultKey) =
+        synchronized(paper) {
+            val t = Motore.seal(v, u)
+            storage.save(t)
+            text = t
+        }
+
+    /** Whoever asked is told when nothing is held any more. */
+    private inline fun <R> telling(perform: (MutableList<() -> Unit>) -> R): R {
+        val told = ArrayList<() -> Unit>()
+        try {
+            return perform(told)
+        } finally {
+            told.forEach { it() }
+        }
     }
 
     /**
-     * Puts in place the result of a merge. If something was changed by hand in the meantime it merges it; if the vault
-     * was locked it touches nothing.
+     * Everything that changes is written on the phone from here: what was changed by hand, merged with what is `there`
+     * on the drive if it was read, under a new key if there is one. One at a time and always the newest there is: an
+     * older copy never ends up over a newer one. If the phone can't save, everything stays as it was. Null = locked in
+     * the meantime: nothing was touched.
      */
-    private fun put(e: Int, before: List<JSONObject>, m: List<JSONObject>, u: VaultKey): Boolean =
-        synchronized(mutex) {
-            if (e != epoch) return false
-            items = if (items === before) m else Motore.merge(items, m).items
-            keep(u)
-            true
+    private fun write(
+        e: Int,
+        told: MutableList<() -> Unit>,
+        there: List<JSONObject>? = null,
+        new: VaultKey? = null,
+    ): Motore.Merge? =
+        synchronized(paper) {
+            fun end(l: List<Change>, why: String?) = l.forEach { told += { it.outcome(why) } }
+            val (now, l, u) =
+                synchronized(mutex) {
+                    if (e != epoch || state != State.UNLOCKED) return null
+                    Triple(items, unsaved, new ?: key!!)
+                }
+            val m = there?.let { Motore.merge(now, it) }
+            val v = if (m == null || m.sameAsA) now else m.items
+            try {
+                if (l.isNotEmpty() || v !== now || new != null) save(v, u)
+            } catch (x: Throwable) {
+                synchronized(mutex) {
+                    unsaved = unsaved.drop(l.size)
+                    l.asReversed().forEach(::undo)
+                }
+                if (l.isNotEmpty()) told += onChange
+                end(l, x.message ?: x.javaClass.simpleName)
+                throw x
+            }
+            synchronized(mutex) {
+                // What was changed while this was being written has its turn afterwards.
+                unsaved = unsaved.drop(l.size)
+                if (v !== now) items = if (items === now) v else Motore.merge(items, v).items
+                keep(u)
+            }
+            end(l, null)
+            m
         }
+
+    /** As it was before. Whoever changed the same entry again in the meantime wins. */
+    private fun undo(c: Change) {
+        fun isIt(x: JSONObject) =
+            x.optString("id") == c.now.optString("id") && x.optLong("updatedAt") == c.now.optLong("updatedAt")
+        if (items.any(::isIt)) items = items.filterNot(::isIt) + listOfNotNull(c.before)
+    }
 
     private fun after(old: JSONObject?) = maxOf(System.currentTimeMillis(), (old?.optLong("updatedAt") ?: 0) + 1)
 
@@ -277,40 +396,29 @@ class Archive(
         )
     }
 
-    /** It shows at once; if the phone can't save it goes back as it was, and whoever asked is told. */
+    /**
+     * It shows at once, and is written at once too, whatever the drive is doing. If the phone can't save it goes back
+     * as it was, and whoever asked is told.
+     */
     private fun change(now: JSONObject, before: JSONObject?, outcome: (String?) -> Unit) {
-        val e = epoch
         val id = now.getString("id")
-        synchronized(mutex) {
-            if (state != State.UNLOCKED) return outcome(T.r("Plancia è bloccata"))
-            items = items.filter { it.optString("id") != id } + now
-        }
-        onChange()
-        background.execute {
-            try {
-                val (v, u) =
-                    synchronized(mutex) {
-                        if (e != epoch) throw Exception(T.r("Plancia è bloccata"))
-                        items to key!!
-                    }
-                save(v, u)
-                outcome(null)
-                syncNow()
-            } catch (x: Exception) {
-                synchronized(mutex) {
-                    if (e == epoch && items.any { it === now })
-                        items = items.filter { it !== now } + listOfNotNull(before)
-                }
-                onChange()
-                outcome(x.message ?: x.javaClass.simpleName)
+        val e =
+            synchronized(mutex) {
+                if (state != State.UNLOCKED) return outcome(T.r("Plancia è bloccata"))
+                items = items.filter { it.optString("id") != id } + now
+                unsaved = unsaved + Change(now, before, outcome)
+                epoch
             }
-        }
+        onChange()
+        local.execute { telling { runCatching { write(e, it) } } }
+        background.execute(::syncNow)
     }
 
     // ---------- drive ----------
     /** To be called on `queue`. */
     fun syncNow() {
         val (e, u) = synchronized(mutex) { epoch to (key ?: return) }
+        telling { runCatching { write(e, it) } }
         fun isStale() = e != epoch
         sync = Sync.WORKING
         onChange()
@@ -322,12 +430,15 @@ class Archive(
             if (kdf.kdfId != u.kdf.kdfId) throw WrongPassword("")
             val there = Motore.open(f, u)
             if (isStale()) return
-            val before = items
-            val m = Motore.merge(before, there)
-            if (!m.sameAsA) {
-                save(m.items, u)
-                if (!put(e, before, m.items, u)) return
-            }
+            if (storage.undecided)
+                try {
+                    storage.check(f)
+                    storage.keep()
+                } catch (x: Exception) {
+                    storage.back()
+                    throw x
+                }
+            val m = telling { write(e, it, there) } ?: return
             if (!m.sameAsB) {
                 val t = Motore.seal(m.items, u)
                 if (isStale()) return

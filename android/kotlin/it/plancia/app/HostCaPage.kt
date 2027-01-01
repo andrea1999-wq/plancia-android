@@ -154,7 +154,7 @@ class HostCaEditPage(m: MainActivity, before: JSONObject?) : Page(m) {
                     .put("type", "hostca")
             for (k in ca.keys()) o.put(k, ca.get(k))
             if (o.s("folder").isEmpty()) o.remove("folder")
-            a.put(o) { e -> m.runOnUiThread { if (e != null) showError(e) else m.close(this) } }
+            a.put(o) { e -> m.saved(this, e, ::showError) { m.close(this) } }
         }
     }
 }

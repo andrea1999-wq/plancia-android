@@ -351,8 +351,7 @@ class EditPage(m: MainActivity, before: JSONObject?) : Page(m) {
             JSONObject((a.item(k.id) ?: k).toString()).let { n ->
                 if (x == null) n.remove("certificate") else n.put("certificate", x)
                 a.put(n) { e ->
-                    m.runOnUiThread {
-                        if (e != null) return@runOnUiThread showError(e)
+                    m.saved(this, e, ::showError) {
                         error.visibility = View.GONE
                         render()
                     }
@@ -434,7 +433,7 @@ class EditPage(m: MainActivity, before: JSONObject?) : Page(m) {
         }
         for (k in listOf("domain", "region", "bucket")) if (o.s(k).isBlank()) o.remove(k)
         password?.let { if (it.isEmpty()) o.remove("password") else o.put("password", it) }
-        a.put(o) { e -> m.runOnUiThread { if (e != null) showError(e) else m.close(this) } }
+        a.put(o) { e -> m.saved(this, e, ::showError) { m.close(this) } }
     }
 }
 
