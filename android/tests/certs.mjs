@@ -1,6 +1,6 @@
 // Servers and keys for CertTest: a real sshd for each case, with certificates made by ssh-keygen.
 // PLANCIA_UTENTE=name:password of a throwaway account, as root: also a server that asks for the password after the key.
-import { execFileSync, spawn } from 'node:child_process'
+import { execFileSync, spawn, spawnSync } from 'node:child_process'
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { userInfo } from 'node:os'
 import { join } from 'node:path'
@@ -45,13 +45,17 @@ export default async function certs(dir, free, children) {
   sign('clienti', 'ed', 'u-utente', account?.split(':')[0] ?? 'nessuno')
   sign('clienti', 'rsa', 'u-rsa-nome', 'qualcun-altro')
 
+  // Since 9.8 sshd keeps away for a while whoever fails to sign in several times in a row, as these tests do on purpose.
+  // The earlier ones don't know the setting and wouldn't start.
+  const patient = ['-t', '-f', '/dev/null', '-h', f('h-ed'), '-o', 'PerSourcePenalties=no']
+  const calm = spawnSync('/usr/sbin/sshd', patient).status === 0 ? 'PerSourcePenalties no\n' : ''
   const ports = {}
   const start = async (name, ...lines) => {
     const p = (ports[name] = await free())
     writeFileSync(
       f('sshd-' + name),
       // The first value counts: those of the case come before the usual ones.
-      `${lines.join('\n')}\nPort ${p}\nListenAddress 127.0.0.1\nTrustedUserCAKeys ${f('clienti.pub')}\nPasswordAuthentication no\nKbdInteractiveAuthentication no\nUsePAM no\nPidFile none\nStrictModes no\nPrintMotd no\nLogLevel VERBOSE\nSubsystem sftp internal-sftp\n`,
+      `${lines.join('\n')}\n${calm}Port ${p}\nListenAddress 127.0.0.1\nTrustedUserCAKeys ${f('clienti.pub')}\nPasswordAuthentication no\nKbdInteractiveAuthentication no\nUsePAM no\nPidFile none\nStrictModes no\nPrintMotd no\nLogLevel VERBOSE\nSubsystem sftp internal-sftp\n`,
     )
     children.push(spawn('/usr/sbin/sshd', ['-D', '-E', f(name + '.log'), '-f', f('sshd-' + name)], { stdio: 'ignore' }))
   }
