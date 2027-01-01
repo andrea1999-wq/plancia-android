@@ -87,6 +87,22 @@ class Widgets(val c: Context) {
             children.forEach { addView(it) }
         }
 
+    /** Buttons side by side, or one below the other if with large letters they don't fit: their words stay whole. */
+    fun buttons(vararg children: View) =
+        object : LinearLayout(c) {
+                override fun onMeasure(w: Int, h: Int) {
+                    var need = dp(10) * (childCount - 1)
+                    for (i in 0 until childCount) need += getChildAt(i).run { measure(0, 0).let { measuredWidth } }
+                    val now = if (need > MeasureSpec.getSize(w)) VERTICAL else HORIZONTAL
+                    if (now != orientation) orientation = now
+                    super.onMeasure(w, h)
+                }
+            }
+            .apply {
+                spacing(this, 10)
+                children.forEach { addView(it) }
+            }
+
     private fun spacing(l: LinearLayout, n: Number) {
         if (dp(n) > 0) {
             l.showDividers = LinearLayout.SHOW_DIVIDER_MIDDLE

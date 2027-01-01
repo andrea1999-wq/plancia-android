@@ -166,7 +166,10 @@ object Motore {
         return if (r == JSONObject.NULL) null else r as String
     }
 
-    /** A user's certificate (-cert.pub). `end` = "" if it never expires; `why` = why it can't be used now. */
+    /**
+     * A user's certificate (-cert.pub). `end` = "" if it never expires; `why` = why it can't be used now; `refused` =
+     * what to say if a server refuses it.
+     */
     class UserCert(
         val type: String,
         val bytes: ByteArray,
@@ -174,6 +177,7 @@ object Motore {
         val names: String,
         val end: String,
         val why: String?,
+        val refused: String,
     )
 
     /** `key` = the public key it must belong to, null if it can't be read. */
@@ -186,6 +190,7 @@ object Motore {
             o.getString("nomi"),
             o.getString("fino"),
             o.o("perche"),
+            o.getString("rifiutato"),
         )
     }
 

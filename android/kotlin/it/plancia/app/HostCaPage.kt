@@ -11,7 +11,7 @@ class HostCaPage(m: MainActivity) : Page(m) {
         v.column(
                 v.header(
                     v.iconButton("chevron", T.r("Indietro")) { m.close(this) }.apply { scaleX = -1f },
-                    v.label(T.r("CA dei server"), 20, strong = true).apply { layoutParams = v.fillRest() },
+                    v.label(T.r("CA dei server"), 20, strong = true, rows = 1).apply { layoutParams = v.fillRest() },
                     v.button(T.r("Aggiungi CA")) { m.go(HostCaEditPage(m, null)) },
                 )
             )
@@ -146,6 +146,7 @@ class HostCaEditPage(m: MainActivity, before: JSONObject?) : Page(m) {
             } catch (e: Exception) {
                 return showError(e.message ?: "")
             }
+        error.visibility = View.GONE
         m.keyboard(false)
         m.confirm(T.r("Fidarti di questa CA?"), question, T.r("Mi fido")) {
             val o =

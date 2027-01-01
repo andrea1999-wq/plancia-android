@@ -80,6 +80,12 @@ object Identity {
             ?: if (neighbours.size == l.size) savedFingerprint(a, oldKey(x)) else null
     }
 
+    /** Where this fingerprint is kept for `x`: its own entry, those that share it, and the old one. */
+    fun entries(a: Items, x: JSONObject, fingerprint: String) =
+        (sameAddress(a, x).filter { sameWay(x, it) }.map(::keyOf) + keyOf(x) + oldKey(x)).filter {
+            savedFingerprint(a, it) == fingerprint
+        }
+
     /** Another saved server, at the same address but elsewhere, that has exactly this identity. */
     fun twin(a: Items, x: JSONObject, now: String) =
         sameAddress(a, x)

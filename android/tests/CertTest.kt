@@ -4,6 +4,7 @@ import android.graphics.*
 import android.os.Looper
 import android.view.*
 import java.io.File
+import java.net.*
 import java.util.concurrent.*
 import org.json.JSONObject
 import org.junit.*
@@ -357,13 +358,66 @@ class CertTest {
             print("h-ec"),
             print("h-ed"),
         )
-        assertEquals("ca" to print("h-ec"), level("s") to saved("s"))
+        assertEquals("ca" to null, level("s") to saved("s"))
         quiet("s")
         // Refused: nothing changes.
         put(s("t", "buonoEc"))
         remember("t", print("h-ed"))
         fails("t", "non accettata") { null }
         assertEquals(null to print("h-ed"), level("t") to saved("t"))
+    }
+
+    /** One address where now one server answers and now another. */
+    private fun relay(to: () -> Int) =
+        ServerSocket(0, 50, InetAddress.getByName("127.0.0.1")).also { door ->
+            fun start(perform: () -> Unit) = Thread { runCatching(perform) }.start()
+            start {
+                while (true) {
+                    val x = door.accept()
+                    val y = Socket("127.0.0.1", to())
+                    for ((from, into) in listOf(x to y, y to x)) start {
+                        try {
+                            from.inputStream.copyTo(into.outputStream)
+                        } finally {
+                            x.close()
+                            y.close()
+                        }
+                    }
+                }
+            }
+        }
+
+    /**
+     * The key may have been changed because someone had stolen it: after a yes to the CA it has to be alarming again.
+     */
+    @Test
+    fun theKeyBeforeTheCa() {
+        var now = "nuova"
+        relay { port(now) }
+            .use { door ->
+                val at = "port" to door.localPort
+                put(key(), s("s", now, at), s("f", now, at, "kind" to "sftp"), s("g", now, at, "folder" to "Altrove"))
+                asks("s", false, "Prima connessione", print("h-ec"))
+                val old = "hk:127.0.0.1:${door.localPort}"
+                put(JSONObject().put("id", old).put("type", "hostkey").put("fingerprint", print("h-ec")))
+                for (x in listOf("f", "g")) remember(x, print("h-ec"))
+                put(ca(folder = "Casa"))
+                quiet("s")
+                now = "buono"
+                asks(
+                    "s",
+                    true,
+                    "La CA \"La mia CA\" garantisce per 127.0.0.1:${door.localPort}, ma la chiave è cambiata",
+                )
+                // The session that shares it forgets it too, the server saved elsewhere doesn't.
+                assertEquals(
+                    listOf("ca", null, null, null, print("h-ec")),
+                    listOf(level("s"), saved("s"), saved("f"), a.archive.item(old), saved("g")),
+                )
+                quiet("s")
+                now = "nuova"
+                asks("s", true, "ma non ne ha mandato nessuno", "Le altre volte ne aveva uno valido.", print("h-ec"))
+            }
     }
 
     @Test
@@ -379,6 +433,17 @@ class CertTest {
         put(s("u", "buonoEc"))
         val r = asks("u", false, "Prima connessione")
         assertFalse("$r", "CA" in r.asked[0].text)
+    }
+
+    /** The names as OpenSSH 10.7 sends them. */
+    @Test
+    fun namesOfCertificates() {
+        val (new, old) = "ssh-mldsa44-ed25519-cert" to "ssh-ed25519-cert-v01@openssh.com"
+        for (l in listOf(old, new, "ssh-mldsa87-p384-cert", "$old,$new")) assertTrue(l, Ssh.onlyCertificates(l))
+        for (x in listOf("ssh-ed25519", "ssh-mldsa44-ed25519", "ssh-rsa")) for (l in listOf(x, "$new,$x")) assertFalse(
+            l,
+            Ssh.onlyCertificates(l),
+        )
     }
 
     @Test
@@ -404,6 +469,9 @@ class CertTest {
         while (!l.isDone) Shadows.shadowOf(Looper.getMainLooper()).idle()
         assertTrue(l.get() > 2)
         f.close()
+        // Without a valid one the second attempt goes through the bridge too.
+        put(s("v", "scaduto", "jumpId" to "j"))
+        asks("v", true, "è scaduto il 2020-01-02", print("h-ed"))
     }
 
     /** The vault locks halfway: the rules stay those of the start, and nothing is accepted in silence. */
@@ -506,6 +574,7 @@ class CertTest {
         assertTrue("Questa non è la chiave pubblica di una CA SSH" in shown())
         type(1, text("pub", "ca.pub"))
         touch("Salva")
+        assertFalse("Questa non è la chiave pubblica di una CA SSH" in visible())
         capture("ca-domanda")
         val q = waiting.single()
         assertTrue(q.text, print("ca") in q.text && "*.example.com, 10.0.0.*" in q.text && "Tutti i gruppi" in q.text)
@@ -538,12 +607,30 @@ class CertTest {
         assertTrue(a.archive.allOf("hostca").isEmpty())
     }
 
+    private fun visible() =
+        views().filter { it.isShown }.filterIsInstance<android.widget.TextView>().map { it.text.toString() }.toList()
+
+    /** A small screen with large letters: the buttons of the certificate keep their whole words. */
+    @Test
+    @Config(qualifiers = "de-w309dp-h670dp-xhdpi", fontScale = 1.3f)
+    fun onASmallScreen() {
+        put(key("ed", "ed"), s("s", "soloCert"))
+        a.go(EditPage(a, a.archive.item("s")))
+        settle()
+        capture("certificato-stretto")
+        for (t in listOf("Auswählen…", "Entfernen")) {
+            val b = views().filterIsInstance<android.widget.TextView>().first { it.text.toString() == t }
+            assertEquals(t, 0, b.layout.getEllipsisCount(0))
+            assertTrue("$t: ${b.right}", b.right <= (b.parent as View).width)
+        }
+    }
+
     @Test
     fun certificateOfAKey() {
         put(key("ed"), s("s", "soloCert"))
         a.go(EditPage(a, a.archive.item("s")))
         settle()
-        assertTrue("Certificato (facoltativo)" in shown() && "Nessuno" in shown())
+        assertTrue("Certificato (facoltativo)" in shown() && "Copia nell'archivio" !in shown())
         fun choose(name: String): List<String> {
             touch("Scegli…")
             val f = File(c!!.getString("dir"), name)
