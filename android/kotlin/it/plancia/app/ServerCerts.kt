@@ -26,32 +26,33 @@ class ServerCerts(
     override fun odd(certificate: ByteArray, key: ByteArray) = Motore.odd(certificate, key, cas, x.host)
 
     /**
-     * Once accepted through a CA, that is what counts for this server. The fingerprint isn't saved, and an earlier one
-     * stays: versions without CAs may see another key of the same server and would raise a false alarm.
+     * Once accepted through a CA, that is what counts for this server. The fingerprint isn't saved: versions without
+     * CAs may see another key of the same server and would raise a false alarm.
      */
     override fun vouched(known: String?, now: String): Boolean {
         val on =
             when {
                 known == now -> true
                 // Two customers can have certificates from the same CA: if this is a server saved elsewhere, the
-                // question
-                // is the usual one, and so is what is remembered.
+                // question is the usual one, and so is what is remembered.
                 Identity.twin(items, x, now) != null -> r.confirmIdentity(x, known, now, items)
                 known == null || had -> true
+                // After a yes the old key raises the alarm again: perhaps it was changed because someone had stolen it.
                 else ->
                     r.waitForAnswer {
-                        Question(
-                            T.r("La CA \"{0}\" garantisce per {1}, ma la chiave è cambiata", cas.names, label),
-                            T.r(
-                                "Se accetti, per questo server conta da ora in poi la CA. Se non ti aspettavi un certificato, annulla: potresti essere nella rete sbagliata.\n\nPrima: {0}\nAdesso: {1}",
-                                known,
-                                now,
-                            ),
-                            ok = T.r("Mi fido"),
-                            danger = true,
-                            outcome = it,
-                        )
-                    } != null
+                            Question(
+                                T.r("La CA \"{0}\" garantisce per {1}, ma la chiave è cambiata", cas.names, label),
+                                T.r(
+                                    "Se accetti, per questo server conta da ora in poi la CA. Se non ti aspettavi un certificato, annulla: potresti essere nella rete sbagliata.\n\nPrima: {0}\nAdesso: {1}",
+                                    known,
+                                    now,
+                                ),
+                                ok = T.r("Mi fido"),
+                                danger = true,
+                                outcome = it,
+                            )
+                        }
+                        ?.let { r.forget(x, known) } != null
             }
         if (on) r.passwordAllowed(x, "ca")
         return on
@@ -92,7 +93,7 @@ class ServerCerts(
         Ssh.Cert().apply {
             type = c.type
             blob = c.bytes
-            names = c.names
+            refused = c.refused
             why = c.why
         }
 

@@ -179,7 +179,7 @@ object Motore {
 
     /**
      * A user's certificate (-cert.pub). `end` = "" if it never expires, `until` = the same in seconds since 1970; `why`
-     * = why it can't be used now.
+     * = why it can't be used now; `refused` = what to say if a server refuses it.
      */
     class UserCert(
         val type: String,
@@ -189,6 +189,7 @@ object Motore {
         val end: String,
         val until: Long,
         val why: String?,
+        val refused: String,
     ) {
         constructor(
             o: JSONObject
@@ -200,6 +201,7 @@ object Motore {
             o.getString("fino"),
             o.getLong("scade"),
             o.o("perche"),
+            o.getString("rifiutato"),
         )
     }
 

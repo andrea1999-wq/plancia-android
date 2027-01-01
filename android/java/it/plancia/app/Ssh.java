@@ -67,9 +67,12 @@ public final class Ssh implements Shell {
         }
     }
 
-    /** The user's certificate, already checked: only `why` = there is one, but it can't be used. */
+    /**
+     * The user's certificate, already checked: only `why` = there is one, but it can't be used. `refused` = what to say
+     * if the server doesn't want it.
+     */
     public static final class Cert {
-        public String type, names, why;
+        public String type, refused, why;
         public byte[] blob;
     }
 
@@ -840,7 +843,8 @@ public final class Ssh implements Shell {
             if (tap != null && tap.cert != null && !seen[0])
                 odd[0] = T.r("non rispetta le regole di OpenSSH");
             if (e instanceof JSchAlgoNegoFailException
-                    && onlyCertificates((JSchAlgoNegoFailException) e))
+                    && "server_host_key".equals(((JSchAlgoNegoFailException) e).getAlgorithmName())
+                    && onlyCertificates(((JSchAlgoNegoFailException) e).getServerProposal()))
                 throw new Way.Trouble(
                         odd[0] != null
                                 ? T.r("Il certificato di {0} non è valido: {1}", at, odd[0])
@@ -871,11 +875,10 @@ public final class Ssh implements Shell {
                 });
     }
 
-    /** The server has no plain key to show. */
-    private static boolean onlyCertificates(JSchAlgoNegoFailException e) {
-        if (!"server_host_key".equals(e.getAlgorithmName())) return false;
-        for (String x : e.getServerProposal().split(","))
-            if (!x.contains("-cert-v01@")) return false;
+    /** The server has no plain key to show. The certificates with ML-DSA have shorter names than the others. */
+    static boolean onlyCertificates(String theirs) {
+        for (String x : theirs.split(","))
+            if (!x.contains("-cert-v01@") && !x.endsWith("-cert")) return false;
         return true;
     }
 
@@ -918,13 +921,7 @@ public final class Ssh implements Shell {
 
         /** Why a certificate didn't open the door, or null. */
         String why() {
-            return given == null || signed
-                    ? null
-                    : given.why != null
-                            ? given.why
-                            : T.r(
-                                    "Il server non accetta il certificato \"{0}\", che vale per: {1}",
-                                    h.keyName, given.names);
+            return given == null || signed ? null : given.why != null ? given.why : given.refused;
         }
 
         String who() {

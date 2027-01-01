@@ -357,18 +357,8 @@ class EditPage(m: MainActivity, before: JSONObject?) : Page(m) {
                     }
                 }
             }
-        val row =
-            v.row(
-                v.label(
-                        T.r(if (text == null) "Nessuno" else "Copia nell'archivio"),
-                        16,
-                        if (text == null) Colors.MUTED else Colors.TEXT,
-                    )
-                    .apply { layoutParams = v.fillRest() },
-                v.button(T.r("Scegli…")) { chooseCertificate(k, ::change) },
-                spacing = 10,
-            )
-        if (text != null) row.addView(v.button(T.r("Togli")) { change(null) })
+        val buttons = v.buttons(v.button(T.r("Scegli…")) { chooseCertificate(k, ::change) })
+        if (text != null) buttons.addView(v.button(T.r("Togli")) { change(null) })
         val says =
             when {
                 c == null -> null
@@ -376,14 +366,17 @@ class EditPage(m: MainActivity, before: JSONObject?) : Page(m) {
                 c.end.isEmpty() -> T.r("Vale per: {0}", c.names)
                 else -> T.r("Vale fino al {0}, per: {1}", c.end, c.names)
             }
+        val inside = v.column(spacing = 5)
+        if (text != null) inside.addView(v.label(T.r("Copia nell'archivio"), 16))
+        if (says != null) inside.addView(v.label(says, 13, if (c?.why != null) Colors.BAD else Colors.TEXT))
+        inside.addView(buttons)
         return v.labelled(
-                T.r("Certificato (facoltativo)"),
-                row,
-                T.r(
-                    "Il file -cert.pub firmato dalla tua CA. Plancia ne tiene una copia nell'archivio: quando scade, scegli quello nuovo."
-                ),
-            )
-            .apply { if (says != null) addView(v.label(says, 13, if (c?.why != null) Colors.BAD else Colors.TEXT), 2) }
+            T.r("Certificato (facoltativo)"),
+            inside,
+            T.r(
+                "Il file -cert.pub firmato dalla tua CA. Plancia ne tiene una copia nell'archivio: quando scade, scegli quello nuovo."
+            ),
+        )
     }
 
     private fun chooseCertificate(k: JSONObject, then: (String) -> Unit) =
