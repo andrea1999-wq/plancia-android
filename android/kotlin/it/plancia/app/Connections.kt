@@ -124,8 +124,7 @@ class Connections(val m: MainActivity) {
     }
 
     private fun write(o: JSONObject) = m.runOnUiThread {
-        if (m.archive.state == Archive.State.UNLOCKED)
-            m.archive.put(o.put("updatedAt", 0)) { e -> if (e != null) m.tell(e) }
+        if (m.archive.state == Archive.State.UNLOCKED) m.archive.put(o.put("updatedAt", 0), m::saved)
     }
 
     fun remember(s: JSONObject, now: String) =
@@ -135,13 +134,10 @@ class Connections(val m: MainActivity) {
      * The user let a CA take the place of this fingerprint: from now on that key raises the alarm again, here and in
      * the sessions that share it.
      */
-    fun forget(s: JSONObject, fingerprint: String) =
-        m.runOnUiThread {
-            if (m.archive.state == Archive.State.UNLOCKED)
-                for (id in Identity.entries(m.archive, s, fingerprint)) m.archive.remove(id) { e ->
-                    if (e != null) m.tell(e)
-                }
-        }
+    fun forget(s: JSONObject, fingerprint: String) = m.runOnUiThread {
+        if (m.archive.state == Archive.State.UNLOCKED)
+            for (id in Identity.entries(m.archive, s, fingerprint)) m.archive.remove(id, m::saved)
+    }
 
     fun passwordAllowed(s: JSONObject, how: String) {
         if (Identity.protection(m.archive, s) != how)

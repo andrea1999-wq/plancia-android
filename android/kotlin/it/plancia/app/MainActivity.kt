@@ -162,6 +162,11 @@ class MainActivity : Activity() {
         if (e == null) then() else if (p === top && archive.state == Archive.State.UNLOCKED) onError(e) else tell(e)
     }
 
+    /** The same where no page waits for it. From any thread, like the one above. */
+    fun saved(e: String?) {
+        if (e != null) runOnUiThread { tell(e) }
+    }
+
     /** A job that may take long: it must not hold target the saves. */
     fun <R> work(
         perform: () -> R,

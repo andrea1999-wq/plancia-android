@@ -298,7 +298,7 @@ class EditPage(m: MainActivity, before: JSONObject?) : Page(m) {
             up(
                 v.button(T.r("Elimina sessione"), Widgets.Kind.RED_TEXT) {
                     m.confirm(T.r("Elimina sessione"), f.name, T.r("Elimina davvero"), true) {
-                        a.remove(f.id) { e -> if (e != null) m.runOnUiThread { m.tell(e) } }
+                        a.remove(f.id, m::saved)
                         m.close(this)
                     }
                 }

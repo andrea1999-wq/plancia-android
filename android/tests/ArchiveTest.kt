@@ -16,16 +16,23 @@ class ArchiveTest {
     private class FakeStorage(var phone: String?, var drive: String?) : Storage {
         @Volatile var broken = false
         var writes = 0
+        /** What was on the phone when the file chosen became the vault's. */
+        val kept = ArrayList<String?>()
         /** What happens in the middle of a save, and while the drive is being read. */
         @Volatile var onSave = {}
         @Volatile var onRead = {}
 
         override fun read() = phone
 
-        override fun save(t: String) {
+        override fun save(t: String, first: () -> Unit) {
             onSave()
             if (broken) throw Exception("disco pieno")
+            first()
             phone = t
+        }
+
+        override fun keep() {
+            kept += phone
         }
 
         override fun readDrive(): String {
@@ -346,6 +353,38 @@ class ArchiveTest {
         assertEquals(before to 0, x.d.phone to x.d.writes)
     }
 
+    /** Changed again before the first change has failed: what wasn't saved doesn't come back, not even on the drive. */
+    @Test
+    fun notSavedTwice() {
+        for (id in listOf("a", "nuova")) for (removes in listOf(false, true)) for (freed in listOf(false, true)) {
+            val x = Busy(s("a"))
+            val before = x.d.phone
+            x.d.broken = true
+            val (first, second) = Gate() to Gate()
+            x.d.onSave = first
+            x.put(s(id, "name" to "uno"))
+            first.waits()
+            x.put(s(id, "name" to "due"))
+            if (removes) x.a.remove(id) { x.outcomes += it }
+            val n = if (removes) 2 else 1
+            x.d.onSave = second
+            first.open()
+            x.told("disco pieno")
+            second.waits()
+            x.d.broken = !freed
+            second.open()
+            x.told("disco pieno", *Array(n) { if (freed) null else "disco pieno" })
+            x.d.broken = false
+            x.later { x.a.syncNow() }
+            x.end()
+            val names = if (!freed) setOf("a") else setOf("a", "due") - (if (removes) "due" else "") - id
+            assertEquals("$id $removes", names, x.a.allOf("session").map { it.name }.toSet())
+            assertEquals(names, x.onPhone())
+            assertEquals(names, inside(x.d.drive!!, "cavallo blu"))
+            if (!freed) assertEquals(before to 0, x.d.phone to x.d.writes)
+        }
+    }
+
     // ---------- another vault's file ----------
     private fun deleted(id: String) = v(id, "session", "deleted" to true)
 
@@ -394,6 +433,27 @@ class ArchiveTest {
         assertTrue(asked)
         assertEquals(setOf("a", "b"), a.allOf("session").map { it.name }.toSet())
         assertEquals(setOf("a", "b"), inside(d.drive!!, "altra password").filter { it.length == 1 }.toSet())
+        // The file is the vault's only when it is certain that the phone can save, and before it does.
+        val (c, f, _) = archive(listOf(s("a")))
+        val there = Motore.seal(listOf(s("b")), key("altra password"))
+        f.drive = there
+        val before = f.phone
+        f.broken = true
+        refuse("disco pieno") { c.relink("altra password".toByteArray()) { true } }
+        assertEquals(listOf(emptyList<String>(), before, there), listOf(f.kept, f.phone, f.drive))
+        assertEquals(listOf("a"), c.allOf("session").map { it.name })
+        f.broken = false
+        // Locked while the answer was on its way: then not at all.
+        assertFalse(
+            c.relink("altra password".toByteArray()) {
+                c.lock()
+                true
+            }
+        )
+        c.unlock("cavallo blu".toByteArray())
+        assertEquals(listOf(emptyList<String>(), before, there), listOf(f.kept, f.phone, f.drive))
+        assertTrue(c.relink("altra password".toByteArray()) { true })
+        assertEquals(listOf(before), f.kept)
         // Without an answer it isn't merged.
         val (b, e, _) = archive(listOf(s("a")))
         e.drive = Motore.seal(listOf(s("b")), key("altra password"))
@@ -442,7 +502,7 @@ class ArchiveTest {
 
                 override fun read() = phone
 
-                override fun save(t: String) {
+                override fun save(t: String, first: () -> Unit) {
                     phone = t
                 }
 

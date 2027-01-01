@@ -127,7 +127,7 @@ class HostCaEditPage(m: MainActivity, before: JSONObject?) : Page(m) {
         if (before != null)
             up(
                 v.button(T.r("Elimina"), Widgets.Kind.RED_TEXT) {
-                    a.remove(before.id) { e -> if (e != null) m.runOnUiThread { m.tell(e) } }
+                    a.remove(before.id, m::saved)
                     m.close(this)
                 }
             )

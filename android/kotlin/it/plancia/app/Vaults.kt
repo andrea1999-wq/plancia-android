@@ -231,14 +231,16 @@ class Vaults(private val c: Context, private val p: Preferences) {
     }
 
     // ---------- the files ----------
-    /** A new vault gets its place on the phone and on the list with the first save, all at once. */
-    fun save(v: Vault, t: String) {
+    /**
+     * A new vault gets its place on the phone and on the list with the first save, all at once. `first`: see `Storage`.
+     */
+    fun save(v: Vault, t: String, first: () -> Unit = {}) {
         synchronized(LOCK) {
             check()
             v.dir.mkdirs()
-            if (!v.isNew) return replace(v.file, t)
+            if (!v.isNew) return replace(v.file, t, first)
             try {
-                replace(v.file, t)
+                replace(v.file, t, first)
                 known[v.id] = v
                 change { l, _ -> l.add(v.entry) }
                 v.isNew = false
@@ -341,10 +343,8 @@ class Vaults(private val c: Context, private val p: Preferences) {
         val before = v.uri
         synchronized(LOCK) {
             check()
-            if (v.id.isEmpty()) {
-                p.uri = uri
-                p.fileName = file
-            } else if (v.isNew) v.entry = JSONObject(v.entry.toString()).put("uri", uri).put("file", file)
+            if (v.id.isEmpty()) p.choose(DriveFile(uri, file))
+            else if (v.isNew) v.entry = JSONObject(v.entry.toString()).put("uri", uri).put("file", file)
             else change { l, _ -> l.of(v).put("uri", uri).put("file", file) }
         }
         if (before != uri) letGo(before)
@@ -375,13 +375,17 @@ class Vaults(private val c: Context, private val p: Preferences) {
         /** One writes at a time, also when a window is going and another is already there. */
         private val LOCK = Any()
 
-        /** The whole file or nothing: half a file must never take the place of a good one. */
-        private fun replace(f: File, t: String) {
+        /**
+         * The whole file or nothing: half a file must never take the place of a good one. `first` = as soon as it is
+         * all there, before it takes that place.
+         */
+        private fun replace(f: File, t: String, first: () -> Unit = {}) {
             val x = File(f.parentFile, f.nameWithoutExtension + ".tmp")
             FileOutputStream(x).use {
                 it.write(t.toByteArray())
                 it.fd.sync()
             }
+            first()
             if (!x.renameTo(f)) throw IOException(T.r("Salvataggio non riuscito"))
         }
     }

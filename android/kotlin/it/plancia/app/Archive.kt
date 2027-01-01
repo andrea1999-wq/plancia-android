@@ -7,7 +7,8 @@ import org.json.JSONObject
 interface Storage {
     fun read(): String?
 
-    fun save(t: String)
+    /** `first` is done when it is certain that there is room for `t`, and if it fails nothing is saved. */
+    fun save(t: String, first: () -> Unit = {})
 
     fun readDrive(): String
 
@@ -106,6 +107,8 @@ class Archive(
     /** It opened: off the main thread. */
     @Volatile var onOpen: () -> Unit = {}
     @Volatile private var items: List<JSONObject> = emptyList()
+    /** Those on the phone: what can't be saved goes back to them. Together with `items`, under `mutex`. */
+    private var onPhone: List<JSONObject> = emptyList()
     @Volatile private var key: VaultKey? = null
     @Volatile private var text: String? = null
     /** Changes at every lock and unlock: a job started earlier must not touch the present vault. */
@@ -116,7 +119,7 @@ class Archive(
     private val paper = Any()
 
     /** Changed by hand, and not on the phone yet. */
-    private class Change(val now: JSONObject, val before: JSONObject?, val outcome: (String?) -> Unit)
+    private class Change(val now: JSONObject, val outcome: (String?) -> Unit)
 
     private var unsaved: List<Change> = emptyList()
 
@@ -143,6 +146,7 @@ class Archive(
             if (over) throw Exception(T.r("Annullato"))
             epoch++
             items = v
+            onPhone = v
             keep(u)
             state = State.UNLOCKED
         }
@@ -259,10 +263,8 @@ class Archive(
                 goBack()
                 return false
             }
-            if (e != epoch) return false
-            // Should the app end in between, only the password is asked for again.
-            storage.keep()
-            telling { write(e, it, there, u) } ?: return false
+            // Should the app end between the two, only the password is asked for again.
+            telling { write(e, it, there, u, storage::keep) } ?: return false
             passwordTyped(u)
             syncNow()
             return true
@@ -303,6 +305,7 @@ class Archive(
             epoch++
             keep(null)
             items = emptyList()
+            onPhone = emptyList()
             state = State.LOCKED
             true
         }
@@ -314,10 +317,10 @@ class Archive(
     }
 
     // ---------- changes ----------
-    private fun save(v: List<JSONObject>, u: VaultKey) =
+    private fun save(v: List<JSONObject>, u: VaultKey, first: () -> Unit = {}) =
         synchronized(paper) {
             val t = Motore.seal(v, u)
-            storage.save(t)
+            storage.save(t, first)
             text = t
         }
 
@@ -334,14 +337,15 @@ class Archive(
     /**
      * Everything that changes is written on the phone from here: what was changed by hand, merged with what is `there`
      * on the drive if it was read, under a new key if there is one. One at a time and always the newest there is: an
-     * older copy never ends up over a newer one. If the phone can't save, everything stays as it was. Null = locked in
-     * the meantime: nothing was touched.
+     * older copy never ends up over a newer one. If the phone can't save, everything stays as it was: `first`, which
+     * belongs to it, isn't done either. Null = locked in the meantime: nothing was touched.
      */
     private fun write(
         e: Int,
         told: MutableList<() -> Unit>,
         there: List<JSONObject>? = null,
         new: VaultKey? = null,
+        first: () -> Unit = {},
     ): Motore.Merge? =
         synchronized(paper) {
             fun end(l: List<Change>, why: String?) = l.forEach { told += { it.outcome(why) } }
@@ -353,11 +357,11 @@ class Archive(
             val m = there?.let { Motore.merge(now, it) }
             val v = if (m == null || m.sameAsA) now else m.items
             try {
-                if (l.isNotEmpty() || v !== now || new != null) save(v, u)
+                if (l.isNotEmpty() || v !== now || new != null) save(v, u, first)
             } catch (x: Throwable) {
                 synchronized(mutex) {
                     unsaved = unsaved.drop(l.size)
-                    l.asReversed().forEach(::undo)
+                    l.forEach(::undo)
                 }
                 if (l.isNotEmpty()) told += onChange
                 end(l, x.message ?: x.javaClass.simpleName)
@@ -366,6 +370,7 @@ class Archive(
             synchronized(mutex) {
                 // What was changed while this was being written has its turn afterwards.
                 unsaved = unsaved.drop(l.size)
+                onPhone = v
                 if (v !== now) items = if (items === now) v else Motore.merge(items, v).items
                 keep(u)
             }
@@ -373,42 +378,50 @@ class Archive(
             m
         }
 
-    /** As it was before. Whoever changed the same entry again in the meantime wins. */
+    /**
+     * As it is on the phone, and not as it was before this change: that may not have been saved either. Whoever changed
+     * the same entry again in the meantime wins.
+     */
     private fun undo(c: Change) {
-        fun isIt(x: JSONObject) =
-            x.optString("id") == c.now.optString("id") && x.optLong("updatedAt") == c.now.optLong("updatedAt")
-        if (items.any(::isIt)) items = items.filterNot(::isIt) + listOfNotNull(c.before)
+        val id = c.now.optString("id")
+        fun isIt(x: JSONObject) = x.optString("id") == id && x.optLong("updatedAt") == c.now.optLong("updatedAt")
+        if (items.any(::isIt))
+            items = items.filterNot(::isIt) + listOfNotNull(onPhone.find { it.optString("id") == id })
     }
 
     private fun after(old: JSONObject?) = maxOf(System.currentTimeMillis(), (old?.optLong("updatedAt") ?: 0) + 1)
 
-    fun put(item: JSONObject, outcome: (String?) -> Unit) {
-        val v = items.find { it.optString("id") == item.getString("id") }
-        change(JSONObject(item.toString()).put("updatedAt", after(v)), v, outcome)
-    }
+    fun put(item: JSONObject, outcome: (String?) -> Unit) =
+        change(item.getString("id"), outcome) { JSONObject(item.toString()).put("updatedAt", after(it)) }
 
-    fun remove(id: String, outcome: (String?) -> Unit) {
-        val v = item(id) ?: return outcome(null)
-        change(
-            JSONObject().put("id", id).put("type", v.getString("type")).put("updatedAt", after(v)).put("deleted", true),
-            v,
-            outcome,
-        )
-    }
+    fun remove(id: String, outcome: (String?) -> Unit) =
+        change(id, outcome) { v ->
+            if (v == null || v.optBoolean("deleted")) null
+            else
+                JSONObject()
+                    .put("id", id)
+                    .put("type", v.getString("type"))
+                    .put("updatedAt", after(v))
+                    .put("deleted", true)
+        }
 
     /**
      * It shows at once, and is written at once too, whatever the drive is doing. If the phone can't save it goes back
-     * as it was, and whoever asked is told.
+     * as it was, and whoever asked is told. `next` = what becomes of the entry there is, null = nothing to change.
      */
-    private fun change(now: JSONObject, before: JSONObject?, outcome: (String?) -> Unit) {
-        val id = now.getString("id")
+    private fun change(id: String, outcome: (String?) -> Unit, next: (JSONObject?) -> JSONObject?) {
+        var why: String? = null
         val e =
             synchronized(mutex) {
-                if (state != State.UNLOCKED) return outcome(T.r("Plancia è bloccata"))
+                if (state != State.UNLOCKED) {
+                    why = T.r("Plancia è bloccata")
+                    return@synchronized null
+                }
+                val now = next(items.find { it.optString("id") == id }) ?: return@synchronized null
                 items = items.filter { it.optString("id") != id } + now
-                unsaved = unsaved + Change(now, before, outcome)
+                unsaved = unsaved + Change(now, outcome)
                 epoch
-            }
+            } ?: return outcome(why)
         onChange()
         local.execute { telling { runCatching { write(e, it) } } }
         background.execute(::syncNow)

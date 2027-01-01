@@ -42,6 +42,15 @@ class Preferences(c: Context) {
         get() = p.getString("name", "")!!
         set(s) = p.edit().putString("name", s).apply()
 
+    /** Both are written down before anything else happens, or stay as they were. */
+    fun choose(file: DriveFile) {
+        val before = DriveFile(uri, fileName)
+        fun write(f: DriveFile) = p.edit().putString("uri", f.uri).putString("name", f.name).commit()
+        if (write(file)) return
+        write(before)
+        throw IOException(T.r("Salvataggio non riuscito"))
+    }
+
     var askNotifications
         get() = p.getBoolean("notif", false)
         set(s) = p.edit().putBoolean("notif", s).apply()
@@ -92,7 +101,7 @@ fun ContentResolver.column(u: Uri, c: String): String? =
 class Disk(private val c: Context, private val vaults: Vaults, private val vault: Vault) : Storage {
     override fun read() = if (vault.file.exists()) readAll(FileInputStream(vault.file)) else null
 
-    override fun save(t: String) = vaults.save(vault, t)
+    override fun save(t: String, first: () -> Unit) = vaults.save(vault, t, first)
 
     override fun readDrive() = vaults.readDrive(vault.next?.uri ?: vault.uri)
 

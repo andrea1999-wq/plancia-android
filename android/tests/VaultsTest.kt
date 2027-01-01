@@ -498,14 +498,17 @@ class VaultsTest : TestConnections("real") {
         nothingLeft()
     }
 
+    private fun jobs(x: MainActivity) =
+        listOf("queue", "pen").map { n ->
+            MainActivity::class.java.getDeclaredField(n).run {
+                isAccessible = true
+                get(x) as ExecutorService
+            }
+        }
+
     /** The jobs of a window that has gone: all done. */
     private fun quiet(x: MainActivity) {
-        for (n in listOf("queue", "pen")) {
-            val q =
-                MainActivity::class.java.getDeclaredField(n).run {
-                    isAccessible = true
-                    get(x) as ExecutorService
-                }
+        for (q in jobs(x)) {
             assertTrue(q.isShutdown)
             assertTrue(q.awaitTermination(20, TimeUnit.SECONDS))
         }
@@ -721,6 +724,27 @@ class VaultsTest : TestConnections("real") {
         assertEquals("${TestDrive.uri("casa")}", a.vault.uri)
     }
 
+    /** "Choose the file again", up to the password of what is in it. */
+    private fun lookInto(u: Uri) {
+        tap("Impostazioni")
+        tap("Scegli di nuovo il file")
+        choose(u)
+        until("altra password") { a.archive.sync == Archive.Sync.PASSWORD }
+        a.goBack()
+        now()
+        screen()
+    }
+
+    private fun asked(pw: String) {
+        fields().first().setText(pw)
+        found("Aggiorna")!!.performClick()
+        until("domanda") { "Unire con questo file?" in seen() }
+        assertTrue(
+            "${seen()}",
+            seen().any { it.startsWith("In questo file c'è un archivio che non ha niente in comune") },
+        )
+    }
+
     /** "Choose the file again", and it is that of a vault this phone doesn't know. */
     @Test
     fun strangersFile() {
@@ -729,15 +753,7 @@ class VaultsTest : TestConnections("real") {
         val three = listOf(File(files, "archivio.plancia"), TestDrive.file("casa"), TestDrive.file("altrui"))
         fun texts() = three.map { it.readText() }
         val before = texts()
-        fun chosen() {
-            tap("Impostazioni")
-            tap("Scegli di nuovo il file")
-            choose(theirs)
-            until("altra password") { a.archive.sync == Archive.Sync.PASSWORD }
-            a.goBack()
-            now()
-            screen()
-        }
+        fun chosen() = lookInto(theirs)
         fun typed(pw: String) {
             fields().first().setText(pw)
             tap("Aggiorna")
@@ -757,15 +773,7 @@ class VaultsTest : TestConnections("real") {
         assertEquals(before, texts())
         typed("sbagliata")
         assertTrue("${seen()}", "Password principale errata" in seen())
-        fun asked() {
-            fields().first().setText("altra")
-            found("Aggiorna")!!.performClick()
-            until("domanda") { "Unire con questo file?" in seen() }
-            assertTrue(
-                "${seen()}",
-                seen().any { it.startsWith("In questo file c'è un archivio che non ha niente in comune") },
-            )
-        }
+        fun asked() = asked("altra")
         asked()
         tap("Annulla")
         until("come prima") { a.archive.sync == Archive.Sync.OK }
@@ -806,17 +814,74 @@ class VaultsTest : TestConnections("real") {
         )
         // The same vault in another place, with a password that was changed on the PC: nothing to ask.
         TestDrive.file("altrove").writeText(sealed("terza", session("casa"), session("dal-pc"), key))
-        tap("Impostazioni")
-        tap("Scegli di nuovo il file")
-        choose(TestDrive.uri("altrove"))
-        until("altra password") { a.archive.sync == Archive.Sync.PASSWORD }
-        a.goBack()
-        now()
-        screen()
+        lookInto(TestDrive.uri("altrove"))
         typed("terza")
         until("seguita") { "dal-pc" in names() && a.archive.sync == Archive.Sync.OK }
         assertEquals("${TestDrive.uri("altrove")}" to setOf("${TestDrive.uri("altrove")}"), a.vault.uri to held())
         assertEquals(emptyList<Question>(), waiting)
+    }
+
+    /** "Merge", but the phone can't save: nothing has changed, and "no" still leads back to the file of before. */
+    @Test
+    fun strangersFileNotSaved() {
+        add("Lavoro")
+        val (settings, aside) = File(app.dataDir, "shared_prefs") to File(app.dataDir, "messe-da-parte")
+        /** Room for that file, or none. */
+        fun room(where: File, free: Boolean) =
+            assertTrue(
+                when {
+                    where != settings -> if (free) where.delete() else where.mkdir()
+                    free -> settings.delete() && aside.renameTo(settings)
+                    else -> settings.renameTo(aside) && settings.createNewFile()
+                }
+            )
+        for ((name, pw, mine) in listOf(Triple("Lavoro", "altra", "ufficio"), Triple("Principale", "prova", "casa"))) {
+            if (a.vault.name != name) {
+                goTo(name)
+                enter(pw)
+            }
+            val theirs = TestDrive.uri("altrui-$mine")
+            TestDrive.file("altrui-$mine").writeText(sealed("terza", session("altro")))
+            val three = listOf(a.vault.file, TestDrive.file(mine), TestDrive.file("altrui-$mine"))
+            fun inside() = three.map { it.readText() } to names()
+            val all = held()
+            // For the vault, or for writing down which file it has.
+            val full = File(a.vault.dir, "archivio.tmp")
+            for (where in listOf(full, if (name == "Lavoro") File(files, "archivi.tmp") else settings)) {
+                val before = inside()
+                lookInto(theirs)
+                asked("terza")
+                room(where, false)
+                tap("Unisci")
+                val says = if (where == settings) "Salvataggio non riuscito" else where.name
+                assertTrue("$where ${seen()}", seen().any { says in it } && "Password aggiornata" !in seen())
+                // So far it has only been looked at, and it can be tried again.
+                assertEquals(before, inside())
+                assertEquals("${TestDrive.uri(mine)}" to all + "$theirs", a.vault.uri to held())
+                assertEquals(Archive.Sync.PASSWORD, a.archive.sync)
+                room(where, true)
+                asked("terza")
+                tap("Annulla")
+                until("come prima") { a.archive.sync == Archive.Sync.OK }
+                assertEquals(before, inside())
+                assertEquals("${TestDrive.uri(mine)}" to all, a.vault.uri to held())
+                // What is changed here still goes into the file of before.
+                put(session("mia-${where.name}"))
+                until("sul drive") { a.archive.sync == Archive.Sync.OK }
+                assertTrue(Motore.open(three[1].readText(), secret(a)).any { it.id == "mia-${where.name}" })
+                assertEquals(before.first[2], three[2].readText())
+            }
+            lookInto(theirs)
+            asked("terza")
+            room(full, false)
+            tap("Unisci")
+            room(full, true)
+            asked("terza")
+            tap("Unisci")
+            until("unito") { a.archive.sync == Archive.Sync.OK }
+            assertTrue("altro" in names() && "mia-archivio.tmp" in names())
+            assertEquals("$theirs" to all - "${TestDrive.uri(mine)}" + "$theirs", a.vault.uri to held())
+        }
     }
 
     /**
@@ -1423,6 +1488,47 @@ class VaultsTest : TestConnections("real") {
         stuck.delete()
         enter("prova")
         assertEquals("Casa bella", a.archive.item("casa")!!.name)
+    }
+
+    /** The phone is full while a connection learns something about its server: that is said too. */
+    @Test
+    fun learnedAndNotSaved() {
+        val s = a.archive.item("casa")!!
+        remember("casa", "SHA256:prima")
+        val stuck = File(files, "archivio.tmp").apply { mkdir() }
+        val crashed = Collections.synchronizedList(ArrayList<Throwable>())
+        val usual = Thread.getDefaultUncaughtExceptionHandler()
+        Thread.setDefaultUncaughtExceptionHandler { _, e -> crashed += e }
+        fun says() = seen().any { stuck.name in it }
+        try {
+            for ((what, learn) in
+                listOf<Pair<String, () -> Unit>>(
+                    "remember" to { a.connections.remember(s, "SHA256:dopo") },
+                    "forget" to { a.connections.forget(s, "SHA256:prima") },
+                    "passwordAllowed" to { a.connections.passwordAllowed(s, "chiaro") },
+                )) {
+                val go = CountDownLatch(1)
+                jobs(a).forEach { it.execute { go.await() } }
+                learn()
+                // Android notices who touches a screen only if it has been drawn.
+                idle()
+                screen()
+                go.countDown()
+                jobs(a).forEach { it.submit {}.get() }
+                assertFalse("$what: not by the one who saves", says())
+                idle()
+                assertTrue("$what: ${seen()} $crashed", says() && crashed.isEmpty())
+                Shadows.shadowOf(Looper.getMainLooper()).idleFor(6, TimeUnit.SECONDS)
+                assertFalse(says())
+            }
+        } finally {
+            Thread.setDefaultUncaughtExceptionHandler(usual)
+        }
+        assertEquals("SHA256:prima" to null, saved("casa") to level("casa"))
+        stuck.delete()
+        a.connections.remember(s, "SHA256:dopo")
+        settle()
+        assertEquals("SHA256:dopo", saved("casa"))
     }
 
     /** The language of the phone changes: the window is made again, and what was changed a moment before is there. */
