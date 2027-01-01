@@ -674,17 +674,6 @@ class MainActivity : Activity() {
         b.putBoolean(ARRIVED, next != null)
     }
 
-    /** From the list of the servers: this vault is locked, and the others can be chosen. */
-    fun changeVault() {
-        archive.lock(true)
-        redraw()
-        // Whoever goes back wants this one again: with the fingerprint that takes one touch.
-        chooseVault {
-            archive.mayOffer = true
-            refresh()
-        }
-    }
-
     /**
      * First everything of this vault is closed, then the window is made again for the other one: whatever is still
      * under way has only the old window and the old vault, and finds both closed.

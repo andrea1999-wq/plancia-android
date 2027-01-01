@@ -28,10 +28,13 @@ fun Widgets.vaultName(x: Vault, name: TextView, perform: () -> Unit) =
             setOnClickListener { perform() }
         }
 
-/** On the lock screen: the other vaults, and one more. With only one there is nothing to choose from. */
-fun MainActivity.chooseVault(onBack: () -> Unit = {}) {
+/**
+ * The other vaults, and one more. With only one there is nothing to choose from. This one stays as it is until another
+ * is chosen: whoever touches the name by mistake doesn't have to type a password.
+ */
+fun MainActivity.chooseVault() {
     if (!vaults.several) return addVault()
-    sheet(onBack) { close ->
+    sheet({}) { close ->
         fun entry(figure: View, name: String, perform: () -> Unit) =
             v.row(
                     FrameLayout(this).apply {

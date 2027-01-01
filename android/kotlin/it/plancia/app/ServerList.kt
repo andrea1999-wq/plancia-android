@@ -173,7 +173,7 @@ class ServerList(m: MainActivity) : Page(m) {
             removeAllViews()
             val label = v.shrinking(if (m.vaults.several) x.name else "Plancia", 20)
             addView(
-                if (m.vaults.several) v.vaultName(x, label) { m.changeVault() }
+                if (m.vaults.several) v.vaultName(x, label) { m.chooseVault() }
                 else v.row(v.figure(Logo(v.dp(28)), 28), label, spacing = 10),
                 FrameLayout.LayoutParams(-2, -2, Gravity.CENTER_VERTICAL),
             )

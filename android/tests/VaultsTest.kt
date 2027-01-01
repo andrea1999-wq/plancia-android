@@ -528,7 +528,7 @@ class VaultsTest : TestConnections("real") {
 
     private fun sheetOpen() = "Un altro archivio…" in seen()
 
-    /** The name above the servers: it locks, and the others are there. */
+    /** The name above the servers leads to the others. Until one is chosen nothing is locked. */
     @Test
     fun theNameLeadsToTheOthers() {
         add("Lavoro")
@@ -536,15 +536,21 @@ class VaultsTest : TestConnections("real") {
         screen()
         assertEquals(hue("verde"), edge())
         tap("Lavoro")
-        assertEquals(Archive.State.LOCKED, a.archive.state)
-        assertTrue("${seen()}", sheetOpen() && "Principale" in seen() && "Lavoro è bloccato" in seen())
-        // Back: this one again, and the fingerprint may be asked for at once.
-        assertFalse(a.archive.mayOffer)
+        assertTrue("${seen()}", sheetOpen() && "Principale" in seen())
+        // Back, or a touch next to it: everything as before.
         a.goBack()
         now()
+        assertTrue("${seen()}", !sheetOpen() && "lavoro" in seen())
+        tap("Lavoro")
+        (front().parent as View).performClick()
+        now()
+        assertFalse(sheetOpen())
+        assertEquals(Archive.State.UNLOCKED, a.archive.state)
+        // Locked in the meantime, because the time is over: the choice goes, like any other sheet.
+        tap("Lavoro")
+        lock()
         assertTrue("${seen()}", !sheetOpen() && "Lavoro è bloccato" in seen())
-        assertTrue(a.archive.mayOffer)
-        // The name on this page does the same. Touched next to the sheet, that is the way back too.
+        // The name on this page does the same.
         tap("Lavoro è bloccato")
         assertTrue(sheetOpen())
         (front().parent as View).performClick()
@@ -612,9 +618,8 @@ class VaultsTest : TestConnections("real") {
         assertTrue("${seen()}", "Aprire Principale?" in seen())
         tap("Annulla")
         assertSame(old, controller.get())
-        assertTrue(a.connections.busy)
-        // From the settings with the vault still open: "no" leaves it open.
-        enter("altra")
+        assertEquals(Archive.State.UNLOCKED to true, a.archive.state to a.connections.busy)
+        // The same from the settings.
         tap("Impostazioni")
         tap("Passa a Principale")
         assertTrue("${seen()}", "Aprire Principale?" in seen())
@@ -1407,12 +1412,12 @@ class VaultsTest : TestConnections("real") {
             opened()
             assertEquals(setOf(id), names())
         }
-        // Touched by mistake: back, and the finger opens this one again.
+        // Touched by mistake: back, and no finger is needed.
         screen()
         tap("Lavoro")
         a.goBack()
-        asked("Lavoro").touch()
-        opened()
+        now()
+        assertEquals(Archive.State.UNLOCKED to 0, a.archive.state to TestPrompt.shown.size)
         // Locked on purpose it doesn't ask, and the one opened last asks at the start. Cancelled, it doesn't insist.
         lock()
         assertEquals(0, TestPrompt.shown.size)
