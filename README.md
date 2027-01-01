@@ -46,7 +46,7 @@ You need [Plancia on a PC](https://github.com/andrea1999-wq/plancia-windows#inst
 | 🔀 **Built-in VPN** | WireGuard, Headscale and OpenVPN inside the app (added on the PC, synced with the vault), per server and only for Plancia |
 | 📊 **Server status** | processor, memory, temperature, network and disks, over the SSH connection you already have |
 | 📦 **Panels** | Proxmox machines and snapshots, containers, disk health |
-| 🗂️ **Several vaults** | for example Work and Private, each with its own password, file and fingerprint: one is open at a time, the small folder on the lock screen changes it |
+| 🗂️ **Several vaults** | for example Work and Private, each with its own password, file and fingerprint: one is open at a time; touch its name above the servers, or the small folder on the lock screen, for the others |
 | 🔒 **Locked** | encrypted vault (scrypt + AES-256-GCM), fingerprint unlock from Android 11, screenshots forbidden unless you allow them |
 
 - **Private**: no account, no telemetry, no Google services.
@@ -134,7 +134,7 @@ Prima serve [Plancia su un PC](https://github.com/andrea1999-wq/plancia-windows#
 | 🔀 **VPN inclusa** | WireGuard, Headscale e OpenVPN dentro l'app (si aggiungono dal PC e arrivano con l'archivio), per ogni server e solo per Plancia |
 | 📊 **Stato dei server** | processore, memoria, temperatura, rete e dischi, dalla connessione SSH già aperta |
 | 📦 **Pannelli** | macchine e snapshot di Proxmox, container, salute dei dischi |
-| 🗂️ **Più archivi** | per esempio Lavoro e Privato, ognuno con la sua password, il suo file e la sua impronta: ne è aperto uno alla volta, si cambia dalla cartellina sulla schermata di blocco |
+| 🗂️ **Più archivi** | per esempio Lavoro e Privato, ognuno con la sua password, il suo file e la sua impronta: ne è aperto uno alla volta; per gli altri tocca il suo nome sopra i server, o la cartellina sulla schermata di blocco |
 | 🔒 **Chiusa a chiave** | archivio cifrato (scrypt + AES-256-GCM), sblocco con l'impronta da Android 11, schermate vietate se non le permetti |
 
 - **Privata**: nessun account, nessuna telemetria, niente servizi Google.

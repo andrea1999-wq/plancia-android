@@ -109,18 +109,25 @@ class SettingsPage(m: MainActivity) : Page(m) {
             )
         )
         up(
-            v.row(
-                v.button(T.r("Scegli di nuovo il file")) { m.chooseFile { m.syncNow(true) } }
-                    .apply { layoutParams = v.fillRest() },
+            v.buttons(
+                v.button(T.r("Scegli di nuovo il file")) { m.chooseFile { m.syncNow(true) } },
                 v.button(T.r("Sincronizza")) { m.syncNow(true) },
-                spacing = 10,
             )
         )
+        head(T.r("Archivi"))
         if (m.vaults.several) {
-            head(T.r("Archivi"))
             for (x in m.vaults.all) up(vaultRow(x))
-            up(v.label(T.r("Per cambiare archivio blocca Plancia e tocca la cartella in basso."), 13, Colors.MUTED))
+            up(
+                v.label(
+                    T.r(
+                        "Impronta, CA dei server e sincronizzazione valgono per l'archivio aperto, il resto per tutti."
+                    ),
+                    13,
+                    Colors.MUTED,
+                )
+            )
         }
+        up(v.button(T.r("Un altro archivio") + "…") { m.addVault() })
         head(T.r("Aspetto"))
         val languages = m.languages
         val l = languages.indexOfFirst { it.first == m.prefs.language }
@@ -189,21 +196,17 @@ class SettingsPage(m: MainActivity) : Page(m) {
         )
     }
 
-    private fun vaultRow(x: Vault) =
-        settingRow(
-            v.dot(Colors.named(x.color) ?: 0),
-            v.column(
-                    v.label(x.name, 16, rows = 1),
-                    v.label(
-                        if (x.id == m.vault.id) T.r("Aperto adesso") else T.r("Chiuso"),
-                        13,
-                        Colors.MUTED,
-                        rows = 1,
-                    ),
-                )
-                .apply { layoutParams = v.fillRest() },
-            v.iconButton("edit", T.r("Modifica {0}", x.name), side = 17) { m.editVault(x) { refresh() } },
-        )
+    private fun vaultRow(x: Vault): View {
+        val open = x.id == m.vault.id
+        val names = v.column(v.label(x.name, 16, rows = 3)).apply { layoutParams = v.fillRest() }
+        val edit = v.iconButton("edit", T.r("Modifica {0}", x.name), side = 17) { m.editVault(x) { refresh() } }
+        if (open) {
+            names.addView(v.label(T.r("Aperto adesso"), 13, Colors.MUTED, rows = 1))
+            return settingRow(v.spot(x), names, edit)
+        }
+        val go = v.button(T.r("Apri")) { m.openVault(x) }.apply { contentDescription = T.r("Passa a {0}", x.name) }
+        return settingRow(v.spot(x), names, go, edit)
+    }
 
     private fun setFontSize(n: Int) {
         m.prefs.fontSize = n

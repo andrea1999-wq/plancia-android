@@ -31,8 +31,14 @@ class ServerList(m: MainActivity) : Page(m) {
     private val cloud = v.iconButton("cloud", T.r("Sincronizza")) { m.syncNow(true) }
     private val notice = FrameLayout(m)
     private var shown = ""
-    private val name = v.label("Plancia", 20, strong = true, rows = 1)
-    private val hue = v.dot(0)
+    private val head =
+        v.header(
+            FrameLayout(m).apply { layoutParams = v.fillRest() },
+            cloud,
+            v.iconButton("gear", T.r("Impostazioni")) { m.go(SettingsPage(m)) },
+            v.iconButton("lock", T.r("Blocca")) { a.lock(true) },
+        )
+    private var who = ""
     private val searchBox =
         v.field(placeholder = T.r("Cerca un server"), fill = Colors.CARD) {
                 search = it
@@ -83,14 +89,6 @@ class ServerList(m: MainActivity) : Page(m) {
     override val view: View =
         FrameLayout(m).apply {
             setBackgroundColor(Colors.BACKGROUND)
-            val head =
-                v.header(
-                    v.figure(Logo(v.dp(28)), 28),
-                    v.row(hue, name, spacing = 9).apply { layoutParams = v.fillRest() },
-                    cloud,
-                    v.iconButton("gear", T.r("Impostazioni")) { m.go(SettingsPage(m)) },
-                    v.iconButton("lock", T.r("Blocca")) { a.lock(true) },
-                )
             addView(
                 v.column(head, notice).apply {
                     addView(searchBox, v.wide(v.dp(46)).apply { setMargins(v.dp(16), 0, v.dp(16), v.dp(8)) })
@@ -165,6 +163,23 @@ class ServerList(m: MainActivity) : Page(m) {
         else f
     }
 
+    /** On the left of the bar: the app, and with several vaults which one it is. That leads to the others. */
+    private fun name() {
+        val x = m.vault
+        val now = if (m.vaults.several) x.color + " " + x.name else "Plancia"
+        if (now == who) return
+        who = now
+        (head.getChildAt(0) as FrameLayout).run {
+            removeAllViews()
+            val label = v.shrinking(if (m.vaults.several) x.name else "Plancia", 20)
+            addView(
+                if (m.vaults.several) v.vaultName(x, label) { m.changeVault() }
+                else v.row(v.figure(Logo(v.dp(28)), 28), label, spacing = 10),
+                FrameLayout.LayoutParams(-2, -2, Gravity.CENTER_VERTICAL),
+            )
+        }
+    }
+
     private fun fill() {
         val l = ArrayList<Any>()
         val q = search.trim().lowercase()
@@ -193,10 +208,7 @@ class ServerList(m: MainActivity) : Page(m) {
     }
 
     override fun refresh() {
-        name.text = if (m.vaults.several) m.vault.name else "Plancia"
-        val c = if (m.vaults.several) Colors.named(m.vault.color) else null
-        hue.visibility = if (c == null) View.GONE else View.VISIBLE
-        c?.let { hue.background = v.rounded(it, 99) }
+        name()
         val s = a.sync
         val good = s == Archive.Sync.OK || s == Archive.Sync.WORKING
         cloud.setImageDrawable(

@@ -38,6 +38,10 @@ class Vault(c: Context, private val p: Preferences, @Volatile var entry: JSONObj
 
     /** Chosen in its place. As long as nobody knows whether this vault is in it, the one above stays. */
     @Volatile var next: DriveFile? = null
+    /** Being added next to the only one there is: the name and the colour which that one gets with it. */
+    val first: JSONObject?
+        get() = entry.optJSONObject("first")
+
     /** The name of the one in use, the chosen one included. */
     val fileName
         get() = next?.name ?: if (id.isEmpty()) p.fileName else entry.s("file")
@@ -167,19 +171,46 @@ class Vaults(private val c: Context, private val p: Preferences) {
     fun close() = synchronized(LOCK) { over = true }
 
     // ---------- to add, change and take away ----------
+    /** The first vault's. Nobody gave it one? Then it is in the language of now. */
+    fun firstName(): String =
+        synchronized(LOCK) { runCatching { entries(read()) }.getOrNull() ?: all.map { it.entry } }
+            .first { it.s("id").isEmpty() }
+            .name
+
+    /** The first colour that no vault has, "" = all are taken. Alone, the first vault gets its own with the second. */
+    fun freeColor(): String {
+        val used = all.map { it.color }.map { if (several) it else it.ifEmpty { Colors.PROPOSED[0] } }
+        return Colors.PROPOSED.find { it !in used } ?: ""
+    }
+
     /**
      * With the name of one taken off the list, that one comes back. Otherwise a new one, which so far exists only here.
+     * `first` = what the first vault is called from now on: until then it was alone, and its name said nothing. That
+     * and a colour it gets together with the new one, or not at all.
      */
-    fun add(name: String, color: String): Vault {
+    fun add(name: String, color: String, first: String? = null): Vault {
         val l = synchronized(LOCK) { entries(read()) }
+        val one = l.first { it.s("id").isEmpty() }
+        if (first != null) {
+            one.put("name", goodName(l, "", first))
+            if (one.s("color").isEmpty()) one.put("color", Colors.PROPOSED.first { it != color })
+        }
         val n = goodName(l, null, name)
+        val given = if (first == null) null else entry("", one.name).put("color", one.s("color"))
         val back = l.find { it.optBoolean("hidden") && it.name.lowercase() == n.lowercase() }
         if (back != null) {
-            change { now, _ -> now.find { it.s("id") == back.s("id") }?.put("hidden", null)?.put("color", color) }
+            change { now, _ ->
+                now.find { it.s("id") == back.s("id") }?.put("hidden", null)?.put("color", color)
+                give(now, given)
+            }
             return all.find { it.id == back.s("id") } ?: throw Exception(T.r("Questo archivio non è più nell'elenco"))
         }
         val id = ByteArray(6).also(SecureRandom()::nextBytes).joinToString("") { "%02x".format(it) }
-        return Vault(c, p, entry(id, n).put("color", color), true)
+        return Vault(c, p, entry(id, n).put("color", color).put("first", given), true)
+    }
+
+    private fun give(l: List<JSONObject>, first: JSONObject?) {
+        if (first != null) l.first { it.s("id").isEmpty() }.put("name", first.name).put("color", first.s("color"))
     }
 
     /**
@@ -242,7 +273,10 @@ class Vaults(private val c: Context, private val p: Preferences) {
             try {
                 replace(v.file, t, first)
                 known[v.id] = v
-                change { l, _ -> l.add(v.entry) }
+                change { l, _ ->
+                    give(l, v.first)
+                    l.add(JSONObject(v.entry.toString()).apply { remove("first") })
+                }
                 v.isNew = false
             } catch (e: Exception) {
                 forget(v)
@@ -274,6 +308,7 @@ class Vaults(private val c: Context, private val p: Preferences) {
                 null
             }
         val others = all.filter { it.id != v.id }
+        fun called(x: Vault) = v.first?.takeIf { x.id.isEmpty() }?.name ?: x.name
         // A copy of this very vault, back on the list without a file on the drive, takes nothing away from it.
         val mine = salt != null && salt == salt(v)
         others
@@ -282,7 +317,7 @@ class Vaults(private val c: Context, private val p: Preferences) {
                 throw Exception(
                     T.r(
                         "Questo file è già dell'archivio \"{0}\": due archivi nello stesso file si mescolerebbero",
-                        it.name,
+                        called(it),
                     )
                 )
             }
@@ -292,7 +327,7 @@ class Vaults(private val c: Context, private val p: Preferences) {
                 throw Exception(
                     T.r(
                         "In questo file c'è l'archivio \"{0}\", che hai già qui. Se ne vuoi una copia separata, cambia prima la password principale di uno dei due",
-                        it.name,
+                        called(it),
                     )
                 )
             }

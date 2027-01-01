@@ -144,7 +144,8 @@ final class Finger {
             ask(
                     c,
                     T.r("Conferma con l'impronta"),
-                    T.r("Da adesso Plancia si sblocca così."),
+                    (who.get() == null ? "" : who.get() + ": ")
+                            + T.r("Da adesso Plancia si sblocca così."),
                     T.r("Annulla"),
                     d,
                     () -> {

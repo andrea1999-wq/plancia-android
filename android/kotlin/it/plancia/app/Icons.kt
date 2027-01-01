@@ -208,9 +208,10 @@ class IconDrawable(name: String, private val side: Int, hue: Int) : Drawable() {
     @Deprecated("Deprecated in Java") override fun getOpacity() = PixelFormat.TRANSLUCENT
 }
 
-/** Plancia's mark: a light blue box with the prompt. */
-class Logo(private val side: Int) : Drawable() {
+/** Plancia's mark: a light blue box with the prompt. `badge` = the colour of a vault, in the corner as on the PC. */
+class Logo(private val side: Int, private val badge: Int? = null) : Drawable() {
     private val fill = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Colors.ACCENT }
+    private val spot = Paint(Paint.ANTI_ALIAS_FLAG)
     private val pen =
         Paint(Paint.ANTI_ALIAS_FLAG).apply {
             style = Paint.Style.STROKE
@@ -235,6 +236,11 @@ class Logo(private val side: Int) : Drawable() {
         c.scale(k, k)
         c.drawRoundRect(0f, 0f, 64f, 64f, 16f, 16f, fill)
         c.drawPath(path, pen)
+        if (badge != null)
+            for ((r, hue) in listOf(14f to Colors.BACKGROUND, 10.5f to badge)) {
+                spot.color = hue
+                c.drawCircle(50f, 50f, r, spot)
+            }
         c.restore()
     }
 

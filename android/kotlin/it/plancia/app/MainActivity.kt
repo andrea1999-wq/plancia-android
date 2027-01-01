@@ -36,6 +36,8 @@ class MainActivity : Activity() {
         private set
 
     private var next: Vault? = null
+    /** This window was opened to go to its vault: what comes next is the password, if there is no fingerprint. */
+    var arrived = false
     val connections = Connections(this)
     /** Open terminals, files and desktops: they stay connected even with Plancia locked. */
     val openSessions = ArrayList<OpenSession>()
@@ -44,6 +46,7 @@ class MainActivity : Activity() {
     /** Only for what is written on the phone: it doesn't wait for the drive. */
     private val pen = Executors.newSingleThreadExecutor()
     private lateinit var root: FrameLayout
+    private lateinit var edge: View
     private lateinit var below: FrameLayout
     private lateinit var above: FrameLayout
     private val stack = ArrayList<Page>()
@@ -81,6 +84,7 @@ class MainActivity : Activity() {
         applyLanguage()
         vaults = Vaults(this, prefs)
         vault = b?.getString(ADDING)?.let(vaults::again) ?: vaults.chosen(b?.getString(VAULT))
+        arrived = b?.getBoolean(ARRIVED) ?: false
         // What was chosen for one that was never finished, if the app was closed in the middle.
         if (!vault.isNew) vaults.letGo(null)
         Vpn.home = vault.home.path
@@ -91,11 +95,13 @@ class MainActivity : Activity() {
         // If this can't be written down, only the vault that opens next time is another one.
         archive.onOpen = { runCatching { vaults.opened(vault) } }
         Update.say = java.util.function.Consumer { runOnUiThread { tell(it) } }
+        edge = View(this)
         below = FrameLayout(this)
         above = FrameLayout(this)
         root =
             FrameLayout(this).apply {
                 setBackgroundColor(Colors.BACKGROUND)
+                addView(edge, FrameLayout.LayoutParams(-1, v.dp(EDGE)))
                 addView(below)
                 addView(above)
                 filterTouchesWhenObscured = true
@@ -200,8 +206,26 @@ class MainActivity : Activity() {
         }
     }
 
+    /** The colour of the vault along the top edge, whatever is on the screen. */
+    private fun tint() {
+        val hue = vaultHue
+        edge.setBackgroundColor(hue ?: 0)
+        val now = if (hue == null) 0 else v.dp(EDGE)
+        (below.layoutParams as FrameLayout.LayoutParams).run {
+            if (topMargin == now) return
+            topMargin = now
+        }
+        below.requestLayout()
+    }
+
+    /** With one vault neither its name nor its colour says anything. */
+    val vaultHue
+        get() = if (vaults.several || vault.isNew) Colors.named(vault.color) else null
+
     private fun redraw() {
-        if (archive.state == Archive.State.LOADING) return
+        // On the way to another vault nothing of this one is shown any more, and its fingerprint isn't asked for.
+        if (archive.state == Archive.State.LOADING || next != null) return
+        tint()
         if (archive.state != Archive.State.UNLOCKED) {
             if (lockPage == null) {
                 keyboard(false)
@@ -377,7 +401,8 @@ class MainActivity : Activity() {
         fields.firstOrNull()?.let { focus(it) }
     }
 
-    private fun veil(inside: View, onDismiss: () -> Unit) {
+    /** `beside` = touching next to it closes it: only where nothing has been typed. */
+    private fun veil(inside: View, beside: Boolean = false, onDismiss: () -> Unit) {
         keyboard(false)
         val f =
             ScrollView(this).apply {
@@ -390,15 +415,18 @@ class MainActivity : Activity() {
         above.addView(
             FrameLayout(this).apply {
                 setBackgroundColor(0xBF05070C.toInt())
-                setOnClickListener {}
+                setOnClickListener { if (beside) onDismiss() }
                 addView(f, FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM).apply { topMargin = v.dp(40) })
             }
         )
         sheet = onDismiss
     }
 
-    /** A free sheet from the bottom. Returns how to close it. */
-    fun sheet(perform: (close: () -> Unit) -> View): () -> Unit {
+    /**
+     * A free sheet from the bottom. Returns how to close it. `onBack` = the user went back instead: with that, touching
+     * next to the sheet is enough.
+     */
+    fun sheet(onBack: (() -> Unit)? = null, perform: (close: () -> Unit) -> View): () -> Unit {
         val flag = Any()
         val dismiss = {
             if (shownQuestion === flag) {
@@ -412,7 +440,10 @@ class MainActivity : Activity() {
         val d = perform(dismiss)
         if (shownQuestion is Question) return {}
         shownQuestion = flag
-        veil(d, dismiss)
+        veil(d, onBack != null) {
+            dismiss()
+            onBack?.invoke()
+        }
         return dismiss
     }
 
@@ -590,6 +621,12 @@ class MainActivity : Activity() {
         refresh()
     }
 
+    /** Another vault's window is ready before it is in front, and only then the fingerprint can be asked for. */
+    override fun onWindowFocusChanged(on: Boolean) {
+        super.onWindowFocusChanged(on)
+        if (on && lockPage != null) refresh()
+    }
+
     override fun onPause() {
         super.onPause()
         (top as? StatusPage)?.inFront(false)
@@ -634,14 +671,26 @@ class MainActivity : Activity() {
         super.onSaveInstanceState(b)
         val v = next ?: vault
         if (v.isNew) b.putString(ADDING, v.entry.toString()) else b.putString(VAULT, v.id)
+        b.putBoolean(ARRIVED, next != null)
+    }
+
+    /** From the list of the servers: this vault is locked, and the others can be chosen. */
+    fun changeVault() {
+        archive.lock(true)
+        redraw()
+        // Whoever goes back wants this one again: with the fingerprint that takes one touch.
+        chooseVault {
+            archive.mayOffer = true
+            refresh()
+        }
     }
 
     /**
-     * From the lock screen. First everything of this vault is closed, then the window is made again for the other one:
-     * whatever is still under way has only the old window and the old vault, and finds both closed.
+     * First everything of this vault is closed, then the window is made again for the other one: whatever is still
+     * under way has only the old window and the old vault, and finds both closed.
      */
     fun goTo(v: Vault) {
-        if (next != null || archive.state == Archive.State.UNLOCKED) return
+        if (next != null) return
         next = v
         archive.close()
         vaults.close()
@@ -660,6 +709,9 @@ class MainActivity : Activity() {
     private companion object {
         const val VAULT = "archivio"
         const val ADDING = "nuovo"
+        const val ARRIVED = "arrivato"
+        /** How thick the line on top is. */
+        const val EDGE = 4
     }
 }
 

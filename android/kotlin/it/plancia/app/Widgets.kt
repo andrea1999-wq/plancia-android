@@ -6,6 +6,7 @@ import android.content.res.ColorStateList
 import android.graphics.*
 import android.graphics.drawable.*
 import android.text.*
+import android.util.TypedValue
 import android.view.*
 import android.view.inputmethod.EditorInfo
 import android.widget.*
@@ -43,6 +44,9 @@ object Colors {
 
     val names
         get() = GROUPS.keys
+
+    /** In the order in which they are proposed for a vault, as on the PC: next to each other they are easy to tell. */
+    val PROPOSED = listOf("blu", "verde", "arancio", "viola", "acqua", "rosa", "giallo", "rosso")
 
     fun named(c: String) = GROUPS[c]?.toInt()
 
@@ -153,6 +157,33 @@ class Widgets(val c: Context) {
                 ellipsize = TextUtils.TruncateAt.END
             }
         }
+
+    /** A title on one line: if there is little room its letters get smaller before any of them is left out. */
+    fun shrinking(s: String, sp: Number) =
+        object : TextView(c) {
+                private val full
+                    get() =
+                        TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_SP, sp.toFloat(), resources.displayMetrics)
+
+                override fun onMeasure(w: Int, h: Int) {
+                    val need =
+                        Paint(paint).run {
+                            textSize = full
+                            measureText("$text")
+                        }
+                    val room =
+                        if (MeasureSpec.getMode(w) == MeasureSpec.UNSPECIFIED) need else MeasureSpec.getSize(w) - 1f
+                    setTextSize(TypedValue.COMPLEX_UNIT_PX, full * (room / need).coerceIn(.65f, 1f))
+                    super.onMeasure(w, h)
+                }
+            }
+            .apply {
+                text = s
+                setTextColor(Colors.TEXT)
+                typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
+                isSingleLine = true
+                ellipsize = TextUtils.TruncateAt.END
+            }
 
     enum class Kind {
         NORMAL,

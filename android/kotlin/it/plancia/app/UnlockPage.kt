@@ -86,7 +86,7 @@ class UnlockPage(m: MainActivity) : Page(m) {
                 },
             )
             d.addView(
-                v.figure(Logo(v.dp(64)), 64),
+                v.figure(Logo(v.dp(64), m.vaultHue), 64),
                 0,
                 LinearLayout.LayoutParams(v.dp(64), v.dp(64)).apply {
                     gravity = Gravity.CENTER_HORIZONTAL
@@ -101,7 +101,10 @@ class UnlockPage(m: MainActivity) : Page(m) {
                     addView(
                         d,
                         FrameLayout.LayoutParams(
-                                minOf(v.dp(360), resources.displayMetrics.widthPixels - v.dp(48)),
+                                // Whichever way the phone is turned afterwards.
+                                resources.displayMetrics.run {
+                                    minOf(v.dp(360), widthPixels - v.dp(48), heightPixels - v.dp(48))
+                                },
                                 -2,
                                 Gravity.CENTER,
                             )
@@ -133,15 +136,13 @@ class UnlockPage(m: MainActivity) : Page(m) {
                 strong = true,
             )
         t.gravity = Gravity.CENTER
-        val spot = if (several) v.spot(x) else null
-        if (spot != null) {
-            t.setCompoundDrawablesWithIntrinsicBounds(spot, null, null, null)
-            t.compoundDrawablePadding = v.dp(10)
-        }
-        // As wide as its words: the colour stays next to them.
         return v.column().apply {
             gravity = Gravity.CENTER_HORIZONTAL
-            addView(t, LinearLayout.LayoutParams(-2, -2))
+            // Touching the name leads to the others, as above the list of the servers.
+            addView(
+                if (several && !x.isNew) v.vaultName(x, t) { if (!doing) m.chooseVault() } else t,
+                LinearLayout.LayoutParams(-2, -2),
+            )
         }
     }
 
@@ -219,10 +220,12 @@ class UnlockPage(m: MainActivity) : Page(m) {
                 T.r("Questa volta serve la password: te la chiedo ogni 30 giorni, così non la dimentichi")
             else T.r("La password principale è cambiata: scrivi quella nuova, poi torna l'impronta.")
         refreshButtons()
-        if (f == "acceso" && a.mayOffer && m.hasWindowFocus()) {
+        if (!m.hasWindowFocus()) return
+        if (f == "acceso" && a.mayOffer) {
             a.mayOffer = false
             useFingerprint()
-        }
+        } else if (m.arrived && f != "acceso") m.keyboard(true, pw)
+        m.arrived = false
     }
 
     init {

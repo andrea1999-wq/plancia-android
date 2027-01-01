@@ -3,6 +3,7 @@ package it.plancia.app
 import android.app.Activity
 import android.content.*
 import android.database.MatrixCursor
+import android.hardware.biometrics.*
 import android.net.Uri
 import android.os.*
 import android.provider.OpenableColumns
@@ -125,6 +126,46 @@ class TestKeys : Provider("AndroidKeyStore", 1.0, "") {
     }
 }
 
+/** Android's window for the fingerprint: it waits until the test touches it. */
+@org.robolectric.annotation.Implements(BiometricPrompt::class)
+class TestPrompt {
+    @org.robolectric.annotation.RealObject private lateinit var real: BiometricPrompt
+
+    @org.robolectric.annotation.Implementation
+    fun authenticate(
+        o: BiometricPrompt.CryptoObject,
+        c: CancellationSignal,
+        e: Executor,
+        back: BiometricPrompt.AuthenticationCallback,
+    ) {
+        shown += Shown(real.title.toString(), real.subtitle?.toString(), o, back)
+    }
+
+    class Shown(
+        val title: String,
+        val subtitle: String?,
+        private val o: BiometricPrompt.CryptoObject,
+        private val back: BiometricPrompt.AuthenticationCallback,
+    ) {
+        fun touch() =
+            back.onAuthenticationSucceeded(
+                BiometricPrompt.AuthenticationResult::class
+                    .java
+                    .getDeclaredConstructor(BiometricPrompt.CryptoObject::class.java, Int::class.java)
+                    .run {
+                        isAccessible = true
+                        newInstance(o, BiometricPrompt.AUTHENTICATION_RESULT_TYPE_BIOMETRIC)
+                    }
+            )
+
+        fun cancel() = back.onAuthenticationError(BiometricPrompt.BIOMETRIC_ERROR_USER_CANCELED, "")
+    }
+
+    companion object {
+        val shown: MutableList<Shown> = Collections.synchronizedList(ArrayList())
+    }
+}
+
 /** Several vaults on the phone: one is open at a time, and nothing of one gets into another. */
 class VaultsTest : TestConnections("real") {
     private val all = JSONObject(File(System.getenv("PLANCIA_SERVER")!!).readText())
@@ -165,9 +206,14 @@ class VaultsTest : TestConnections("real") {
 
     /** Touches it; afterwards the window can be another one. */
     private fun tap(t: String) {
+        press(t)
+        now()
+    }
+
+    private fun press(t: String) {
         val x = found(t) ?: throw AssertionError("manca \"$t\": ${seen()}")
         generateSequence(x) { it.parent as? View }.first { it.hasOnClickListeners() }.performClick()
-        now()
+        idle()
     }
 
     /** Waits until the window in front has nothing more to do. Meanwhile it can become another one. */
@@ -200,6 +246,11 @@ class VaultsTest : TestConnections("real") {
     }
 
     private fun fields() = views().filter { it.isShown }.filterIsInstance<EditText>().toList()
+
+    /** Those of the sheet or the page in front. */
+    private fun form() = views(front()).filterIsInstance<EditText>().toList()
+
+    private fun front() = views().filter { it.isShown }.filterIsInstance<ScrollView>().last()
 
     private fun session(id: String, kind: String = "ssh", vararg more: Pair<String, Any>) =
         JSONObject()
@@ -285,8 +336,9 @@ class VaultsTest : TestConnections("real") {
     private fun name(name: String, color: String? = null) {
         lock()
         tap(T.r("Altri archivi"))
-        tap(T.r("Un altro archivio") + "…")
-        fields().last().setText(name)
+        // With only one there is nothing to choose from.
+        if (a.vaults.several) tap(T.r("Un altro archivio") + "…")
+        form()[0].setText(name)
         color?.let(::tap)
     }
 
@@ -327,11 +379,11 @@ class VaultsTest : TestConnections("real") {
     }
 
     /** The app closed and started again. */
-    private fun restart() {
+    private fun restart(ready: () -> Unit = ::now) {
         a.finish()
         idle()
-        controller = Robolectric.buildActivity(MainActivity::class.java).setup()
-        now()
+        controller = Robolectric.buildActivity(MainActivity::class.java).setup().windowFocusChanged(true)
+        ready()
     }
 
     // ---------- one vault ----------
@@ -344,8 +396,13 @@ class VaultsTest : TestConnections("real") {
         assertTrue("${seen()}", "Plancia è bloccata" in seen())
         assertNotNull(found("Altri archivi"))
         enter("prova")
+        assertEquals(null to 0, a.vaultHue to edge())
         tap("Impostazioni")
-        assertFalse("Archivi" in seen())
+        // Only where to add one, and nothing about this one.
+        assertEquals(
+            listOf("Archivi", "Un altro archivio…"),
+            seen().run { subList(indexOf("Archivi"), indexOf("Aspetto")) },
+        )
         assertTrue("casa" in seen())
         restart()
         enter("prova")
@@ -396,6 +453,180 @@ class VaultsTest : TestConnections("real") {
         assertEquals(setOf("lavoro", "nuova"), names())
     }
 
+    /** The colour of the line on top, 0 = there is none. */
+    private fun edge() =
+        MainActivity::class.java.getDeclaredField("edge").run {
+            isAccessible = true
+            ((get(a) as View).background as? android.graphics.drawable.ColorDrawable)?.color ?: 0
+        }
+
+    private fun hue(c: String) = Colors.named(c)!!
+
+    /** With the second vault the first gets a name and a colour, in the same step or not at all. */
+    @Test
+    fun theFirstGetsItsName() {
+        fun listed() = a.vaults.all.map { it.name to it.color }
+        name("Privato")
+        assertEquals(listOf("Privato", "Principale"), form().map { "${it.text}" })
+        // The first one will be blue.
+        assertTrue(found("Verde")!!.isSelected)
+        form()[1].setText("privato")
+        tap("Continua")
+        until("rifiutato") { "C'è già un archivio che si chiama così" in seen() }
+        form()[1].setText(" Lavoro ")
+        tap("Continua")
+        until("pagina") {
+            a = controller.get()
+            found("Nuovo archivio: Privato") != null
+        }
+        now()
+        // So far there is nothing of it, also if the window is made again. But it is called that already.
+        controller.recreate()
+        now()
+        assertEquals(setOf("archivio.plancia"), kept())
+        assertEquals(listOf("Principale" to ""), listed())
+        assertEquals(hue("verde"), edge())
+        adopt(TestDrive.uri("casa"), "prova")
+        assertTrue("${seen()}", taken.replace("Principale", "Lavoro") in seen())
+        tap("Annulla")
+        nothingLeft()
+        assertEquals(0, edge())
+        // Both at once. What was typed for the first one can be the name of before for the other.
+        name("Principale")
+        form()[1].setText("Lavoro")
+        tap("Blu")
+        tap("Continua")
+        until("pagina") {
+            a = controller.get()
+            found("Nuovo archivio: Principale") != null
+        }
+        adopt(TestDrive.uri("ufficio"), "altra")
+        until("aperto") { a.archive.state == Archive.State.UNLOCKED }
+        assertEquals(listOf("Lavoro" to "verde", "Principale" to "blu"), listed())
+        assertFalse("\"first\"" in list.readText())
+        assertEquals(hue("blu"), edge())
+        // From the third on there is nothing to say about the first.
+        name("Terzo")
+        assertEquals(1, form().size)
+        assertTrue(found("Arancio")!!.isSelected)
+        tap("Annulla")
+        // One that comes back does it too.
+        goTo("Lavoro")
+        enter("prova")
+        a.vaults.remove(a.vaults.all.last(), a.vault)
+        name("Principale")
+        assertEquals("Lavoro", "${form()[1].text}")
+        form()[1].setText("Ditta")
+        tap("Viola")
+        tap("Continua")
+        until("tornato") {
+            a = controller.get()
+            found("Principale è bloccato") != null
+        }
+        assertEquals(listOf("Ditta" to "verde", "Principale" to "viola"), listed())
+    }
+
+    private fun sheetOpen() = "Un altro archivio…" in seen()
+
+    /** The name above the servers: it locks, and the others are there. */
+    @Test
+    fun theNameLeadsToTheOthers() {
+        add("Lavoro")
+        val (id, old) = a.vault.id to a
+        screen()
+        assertEquals(hue("verde"), edge())
+        tap("Lavoro")
+        assertEquals(Archive.State.LOCKED, a.archive.state)
+        assertTrue("${seen()}", sheetOpen() && "Principale" in seen() && "Lavoro è bloccato" in seen())
+        // Back: this one again, and the fingerprint may be asked for at once.
+        assertFalse(a.archive.mayOffer)
+        a.goBack()
+        now()
+        assertTrue("${seen()}", !sheetOpen() && "Lavoro è bloccato" in seen())
+        assertTrue(a.archive.mayOffer)
+        // The name on this page does the same. Touched next to the sheet, that is the way back too.
+        tap("Lavoro è bloccato")
+        assertTrue(sheetOpen())
+        (front().parent as View).performClick()
+        now()
+        assertFalse(sheetOpen())
+        // But not where something has been typed.
+        tap("Altri archivi")
+        tap("Un altro archivio…")
+        (front().parent as View).performClick()
+        now()
+        assertEquals(1, form().size)
+        assertTrue("Nuovo archivio" in seen())
+        a.goBack()
+        enter("altra")
+        assertEquals(setOf("lavoro"), names())
+        // Two touches, and the other one waits for its password: the field is ready.
+        screen()
+        tap("Lavoro")
+        tap("Principale")
+        assertNotSame(old, a)
+        assertTrue(old.isDestroyed)
+        assertEquals("" to hue("blu"), a.vault.id to edge())
+        assertTrue("${seen()}", "Principale è bloccato" in seen())
+        assertTrue(fields().single().hasFocus() && typing())
+        enter("prova")
+        assertEquals(setOf("casa"), names())
+        // From the settings with one.
+        tap("Impostazioni")
+        tap("Passa a Lavoro")
+        assertEquals(id, a.vault.id)
+        enter("altra")
+        // Locked by hand or started again, nobody has asked for the keyboard.
+        restart()
+        assertFalse(fields().single().hasFocus() || typing())
+        // Another one can be added from the settings too.
+        enter("altra")
+        tap("Impostazioni")
+        tap("Un altro archivio…")
+        form()[0].setText("Terzo")
+        tap("Continua")
+        until("pagina") {
+            a = controller.get()
+            found("Nuovo archivio: Terzo") != null
+        }
+        now()
+        tap("Annulla")
+        assertEquals(id, a.vault.id)
+        assertEquals(Archive.State.LOCKED, a.archive.state)
+    }
+
+    private fun typing() =
+        Shadows.shadowOf(app.getSystemService(android.view.inputmethod.InputMethodManager::class.java))
+            .isSoftInputVisible
+
+    /** Something is connected: touching the name closes nothing, and the question comes before the other vault. */
+    @Test
+    fun theNameAsksFirst() {
+        add("Lavoro")
+        a.connections.markAlive("x")
+        idle()
+        val old = a
+        screen()
+        tap("Lavoro")
+        tap("Principale")
+        assertTrue("${seen()}", "Aprire Principale?" in seen())
+        tap("Annulla")
+        assertSame(old, controller.get())
+        assertTrue(a.connections.busy)
+        // From the settings with the vault still open: "no" leaves it open.
+        enter("altra")
+        tap("Impostazioni")
+        tap("Passa a Principale")
+        assertTrue("${seen()}", "Aprire Principale?" in seen())
+        tap("Annulla")
+        assertEquals(Archive.State.UNLOCKED, a.archive.state)
+        tap("Passa a Principale")
+        tap("Chiudi e apri")
+        assertNotSame(old, a)
+        assertEquals(Archive.State.LOCKED to Archive.State.LOCKED, old.archive.state to a.archive.state)
+        assertEquals("" to false, a.vault.id to a.connections.busy)
+    }
+
     /** What is set on the phone holds for all. */
     @Test
     fun sharedSettings() {
@@ -405,8 +636,7 @@ class VaultsTest : TestConnections("real") {
         now()
         lock()
         tap("Andere Tresore")
-        tap("Weiterer Tresor…")
-        fields().last().setText("Arbeit")
+        form()[0].setText("Arbeit")
         tap("Weiter")
         until("pagina") {
             a = controller.get()
@@ -416,7 +646,7 @@ class VaultsTest : TestConnections("real") {
         adopt(TestDrive.uri("ufficio"), "altra")
         until("aperto") { a.archive.state == Archive.State.UNLOCKED && found("Einstellungen") != null }
         tap("Einstellungen")
-        assertTrue("${seen()}", "Um den Tresor zu wechseln, sperre Plancia und tippe unten auf den Ordner." in seen())
+        assertTrue("${seen()}", listOf("Haupttresor", "Arbeit", "Jetzt offen", "Öffnen").all { it in seen() })
     }
 
     // ---------- thinking better of it ----------
@@ -436,9 +666,14 @@ class VaultsTest : TestConnections("real") {
         name("  ")
         tap("Continua")
         until("rifiutato") { found("Scrivi un nome per l'archivio, fino a 40 caratteri") != null }
-        fields().last().setText("PRINCIPALE")
+        form()[0].setText("PRINCIPALE")
         tap("Continua")
         until("rifiutato") { found("C'è già un archivio che si chiama così") != null }
+        // Nor the one for the first, which is asked for too.
+        form()[0].setText("Lavoro")
+        form()[1].setText("")
+        tap("Continua")
+        until("rifiutato") { found("Scrivi un nome per l'archivio, fino a 40 caratteri") != null }
         tap("Annulla")
         nothingLeft()
         // On the page, with the button and with "back".
@@ -938,14 +1173,15 @@ class VaultsTest : TestConnections("real") {
         tap("Impostazioni")
         assertTrue(
             "${seen()}",
-            listOf("Archivi", "Principale", "Lavoro", "Aperto adesso", "Chiuso").all { it in seen() },
+            listOf("Archivi", "Principale", "Lavoro", "Aperto adesso", "Apri").all { it in seen() },
         )
-        // The one in use has nothing to take away, and neither has the first one.
+        // The first one can't be taken away, and the one in use not now: that is said.
         fun edit(n: Int) = tap("Modifica ${a.vaults.all[n].name}")
         for (n in 0..1) {
             edit(n)
             assertNotNull(found("Nome e colore si leggono anche con Plancia bloccata. Restano su questo telefono."))
-            assertNull(found("Togli dall'elenco"))
+            assertEquals(if (n == 0) null else false, found("Togli dall'elenco")?.isEnabled)
+            assertEquals(n == 1, "Prima chiudi questo archivio" in seen())
             tap("Annulla")
         }
         for (x in a.vaults.all) assertThrows(Exception::class.java) { a.vaults.remove(x, a.vault) }
@@ -969,6 +1205,7 @@ class VaultsTest : TestConnections("real") {
         enter("prova")
         tap("Impostazioni")
         edit(1)
+        assertTrue(found("Togli dall'elenco")!!.isEnabled && "Prima chiudi questo archivio" !in seen())
         tap("Togli dall'elenco")
         tap("Annulla")
         assertTrue("Ufficio" in seen())
@@ -978,7 +1215,7 @@ class VaultsTest : TestConnections("real") {
         tap("Togli")
         until("tolto") { "Ufficio" !in seen() && "Togliere Ufficio dall'elenco?" !in seen() }
         // Alone again, as with one. Its copy stays, its file on the drive is free.
-        assertFalse("Archivi" in seen())
+        assertFalse("${seen()}", "Aperto adesso" in seen() || "Casa mia" in seen())
         assertTrue("archivi/$id/archivio.plancia" in kept())
         assertEquals(setOf("${TestDrive.uri("casa")}"), held())
         restart()
@@ -1127,6 +1364,107 @@ class VaultsTest : TestConnections("real") {
         a.archive.disableFingerprint()
         assertFalse(one.exists())
         assertTrue(TestKeys.keys.isEmpty())
+    }
+
+    /** From one vault to the other with a finger: two touches and that one. The window says which one it opens. */
+    @Test
+    @Config(shadows = [TestPrompt::class])
+    @Suppress("DEPRECATION")
+    fun fromOneToTheOther() {
+        TestPrompt.shown.clear()
+        val bio = app.getSystemService(BiometricManager::class.java)
+        org.robolectric.shadow.api.Shadow.extract<org.robolectric.shadows.ShadowBiometricManager>(bio).run {
+            setAuthenticatorType(BiometricManager.Authenticators.BIOMETRIC_STRONG)
+            setCanAuthenticate(true)
+        }
+        /** The one window there is, and nothing else. */
+        fun asked(vault: String?, title: String = "Sblocca Plancia"): TestPrompt.Shown {
+            until("impronta di $vault") {
+                a = controller.get()
+                TestPrompt.shown.isNotEmpty()
+            }
+            assertEquals(listOf(title to vault), TestPrompt.shown.map { it.title to it.subtitle })
+            return TestPrompt.shown.removeAt(0)
+        }
+        fun opened() = until("aperto") { a.archive.state == Archive.State.UNLOCKED && found("Impostazioni") != null }
+        fun on(pw: String, says: String) {
+            a.onArchive({ a.archive.enableFingerprint(pw.toByteArray()) }, { throw AssertionError(it) }) {}
+            asked(says, "Conferma con l'impronta").touch()
+            until("acceso") { a.archive.fingerprint == "acceso" }
+            now()
+        }
+        on("prova", "Da adesso Plancia si sblocca così.")
+        add("Lavoro")
+        on("altra", "Lavoro: Da adesso Plancia si sblocca così.")
+        for ((from, to, id) in
+            listOf(Triple("Lavoro", "Principale", "casa"), Triple("Principale", "Lavoro", "lavoro"))) {
+            screen()
+            tap(from)
+            // Who wants another one isn't asked for the finger of this one.
+            assertEquals(0, TestPrompt.shown.size)
+            press(to)
+            asked(to).touch()
+            opened()
+            assertEquals(setOf(id), names())
+        }
+        // Touched by mistake: back, and the finger opens this one again.
+        screen()
+        tap("Lavoro")
+        a.goBack()
+        asked("Lavoro").touch()
+        opened()
+        // Locked on purpose it doesn't ask, and the one opened last asks at the start. Cancelled, it doesn't insist.
+        lock()
+        assertEquals(0, TestPrompt.shown.size)
+        restart { asked("Lavoro").cancel() }
+        now()
+        controller.windowFocusChanged(false).windowFocusChanged(true)
+        now()
+        assertEquals(0, TestPrompt.shown.size)
+        assertEquals("Lavoro" to Archive.State.LOCKED, a.vault.name to a.archive.state)
+    }
+
+    /** Android shows a window before it is in front: the fingerprint is asked for as soon as it is. */
+    @Test
+    @Config(shadows = [TestPrompt::class])
+    @Suppress("DEPRECATION")
+    fun askedForInFront() {
+        TestPrompt.shown.clear()
+        val bio = app.getSystemService(BiometricManager::class.java)
+        org.robolectric.shadow.api.Shadow.extract<org.robolectric.shadows.ShadowBiometricManager>(bio).run {
+            setAuthenticatorType(BiometricManager.Authenticators.BIOMETRIC_STRONG)
+            setCanAuthenticate(true)
+        }
+        a.onArchive({ a.archive.enableFingerprint("prova".toByteArray()) }, { throw AssertionError(it) }) {}
+        until("impronta") { TestPrompt.shown.isNotEmpty() }
+        TestPrompt.shown.removeAt(0).touch()
+        until("acceso") { a.archive.fingerprint == "acceso" }
+        now()
+        a.finish()
+        idle()
+        controller = Robolectric.buildActivity(MainActivity::class.java).create().start().resume()
+        a = controller.get()
+        now()
+        assertEquals(false to 0, a.hasWindowFocus() to TestPrompt.shown.size)
+        controller.visible().windowFocusChanged(true)
+        until("impronta") { TestPrompt.shown.isNotEmpty() }
+        // With one vault its name isn't there.
+        assertEquals(listOf(null), TestPrompt.shown.map { it.subtitle })
+        TestPrompt.shown.removeAt(0).touch()
+        until("aperto") { a.archive.state == Archive.State.UNLOCKED && found("Impostazioni") != null }
+        now()
+        // Straight from the open vault to another one. Android takes a moment to make the other window: until then
+        // this one is locked, but it isn't for it to ask.
+        MainActivity::class.java.getDeclaredField("next").run {
+            isAccessible = true
+            set(a, a.vault)
+        }
+        a.archive.close()
+        repeat(50) {
+            idle()
+            Thread.sleep(5)
+        }
+        assertEquals(Archive.State.LOCKED to 0, a.archive.state to TestPrompt.shown.size)
     }
 
     // ---------- what is connected ----------
@@ -1556,9 +1894,61 @@ class VaultsTest : TestConnections("real") {
         }
 
     // ---------- how it looks ----------
+    /** The way of somebody who gets a second vault, and then works with them. */
     private fun pictures(name: String) {
-        add("Arbeit", color = says("verde"))
-        for (x in listOf("Privat" to "viola", "Ein ziemlich langer Name für einen Tresor" to "")) {
+        var n = 0
+        fun picture(what: String, whole: Boolean = true) {
+            capture("$name-%02d-$what".format(++n))
+            if (!whole) return
+            fits()
+            // And if the phone is turned now.
+            turned()
+            fits()
+            screen()
+        }
+        put(
+            session("dc-01", "rdp", "folder" to "Beispiel AG", "host" to "10.0.0.5", "user" to "admin"),
+            session("web-01", "ssh", "folder" to "Beispiel AG", "host" to "10.0.0.6", "user" to "root"),
+            session("db-01", "ssh", "folder" to "Muster GmbH", "host" to "10.0.1.7", "user" to "root"),
+        )
+        picture("einer-liste", false)
+        lock()
+        picture("einer-gesperrt")
+        tap(T.r("Altri archivi"))
+        picture("zweiter-leer", false)
+        form()[0].setText("Privat")
+        form()[1].setText("Arbeit")
+        picture("zweiter")
+        front().scrollTo(0, 100000)
+        picture("zweiter-unten")
+        tap(T.r("Continua"))
+        until("pagina") {
+            a = controller.get()
+            a.vault.name == "Privat" && a.archive.state == Archive.State.NEW && fields().isNotEmpty()
+        }
+        now()
+        picture("zweiter-datei")
+        adopt(TestDrive.uri("casa"), "prova")
+        picture("zweiter-falsche-datei")
+        adopt(TestDrive.uri("ufficio"), "altra")
+        until("aperto") { a.archive.state == Archive.State.UNLOCKED && found(T.r("Impostazioni")) != null }
+        picture("privat-liste", false)
+        a.editVault(a.vault) {}
+        now()
+        front().scrollTo(0, 100000)
+        picture("bearbeiten-offener")
+        a.goBack()
+        now()
+        tap("Privat")
+        picture("auswahl-zu-zweit")
+        tap("Arbeit")
+        picture("arbeit-gesperrt")
+        fields().last().setText("prova")
+        tap(T.r("Sblocca"))
+        until("aperto") { a.archive.state == Archive.State.UNLOCKED && found(T.r("Impostazioni")) != null }
+        picture("arbeit-liste", false)
+        // Many of them, one with a long name and no colour.
+        for (x in listOf("Verein" to "viola", "Ein ziemlich langer Name für einen Tresor" to "")) {
             val id = "%012x".format(x.first.hashCode() and 0xffffff)
             File(files, "archivi/$id").mkdirs()
             File(files, "archivi/$id/archivio.plancia").writeText("x")
@@ -1566,63 +1956,67 @@ class VaultsTest : TestConnections("real") {
             b.getJSONArray("vaults").put(JSONObject().put("id", id).put("name", x.first).put("color", x.second))
             list.writeText("$b")
         }
-        a.vaults.edit(a.vaults.all.first { it.id.isEmpty() }, "Haupttresor", "blu")
-        capture("$name-1-liste")
+        a.vaults.edit(a.vaults.all[0], "Arbeit", "blu")
         a.go(SettingsPage(a))
         now()
-        capture("$name-2-einstellungen")
-        views().filterIsInstance<ScrollView>().last().scrollTo(0, 1100)
-        capture("$name-2b-einstellungen")
+        picture("einstellungen")
+        views().filterIsInstance<ScrollView>().last().run {
+            val title = views(this).first { (it as? TextView)?.text == T.r("Archivi") && it.isShown }
+            scrollTo(0, title.top - 40)
+        }
+        picture("einstellungen-tresore")
         a.editVault(a.vaults.all[0]) {}
         now()
-        capture("$name-3-bearbeiten")
-        fits()
+        picture("bearbeiten")
         a.goBack()
         a.editVault(a.vaults.all[2]) {}
         now()
-        capture("$name-3b-bearbeiten")
-        fits()
+        picture("bearbeiten-anderer")
         tap(T.r("Togli dall'elenco"))
-        capture("$name-4-entfernen")
+        picture("entfernen", false)
         a.goBack()
-        lock()
-        capture("$name-5-gesperrt")
-        fits()
+        a.goBack()
+        now()
+        // Something is connected.
+        a.connections.markAlive("x")
+        idle()
+        screen()
+        tap("Arbeit")
+        picture("auswahl")
+        tap("Privat")
+        picture("rueckfrage", false)
+        tap(T.r("Chiudi e apri"))
         tap(T.r("Altri archivi"))
-        capture("$name-6-auswahl")
         tap(T.r("Un altro archivio") + "…")
-        capture("$name-7-neu")
-        fields().last().setText("Verein")
-        tap(says("arancio"))
-        capture("$name-7b-neu")
-        fits()
-        tap(T.r("Continua"))
-        until("pagina") {
-            a = controller.get()
-            a.vault.name == "Verein" && a.archive.state == Archive.State.NEW && fields().isNotEmpty()
-        }
-        now()
-        capture("$name-8-datei")
-        fits()
-        adopt(TestDrive.uri("ufficio"), "altra")
-        capture("$name-9-vergeben")
-        a.dropVault()
-        now()
+        picture("dritter")
+        a.goBack()
         a.goTo(a.vaults.all.last())
         now()
-        capture("$name-10-langer-name")
+        picture("langer-name")
     }
 
-    private fun says(c: String) = Colors.says(c)
+    /** As when the phone is turned: the same window, and nothing is made again. */
+    private fun turned() {
+        val m = a.resources.displayMetrics
+        val e = { n: Int -> View.MeasureSpec.makeMeasureSpec(n, View.MeasureSpec.EXACTLY) }
+        a.window.decorView.measure(e(m.heightPixels), e(m.widthPixels))
+        a.window.decorView.layout(0, 0, m.heightPixels, m.widthPixels)
+    }
 
-    /** On the sheet or page in front no button loses letters, and no touchable thing lies on another. */
+    /** On the sheet or page in front no button loses letters, and no touchable thing lies on another or sticks out. */
     private fun fits() {
         val front = views().filterIsInstance<ScrollView>().last()
         val inside = views(front).filter { it.isShown && it.hasOnClickListeners() && it !is FrameLayout }.toList()
-        assertTrue(inside.size > 2)
+        assertTrue(inside.size > 1)
         for (x in inside) if (x is TextView && x !is EditText)
             for (n in 0 until x.layout.lineCount) assertEquals("${x.text}", 0, x.layout.getEllipsisCount(n))
-        fun box(x: View) = android.graphics.Rect().also { x.getGlobalVisibleRect(it) }
+        for (x in inside) {
+            val left = IntArray(2).also(x::getLocationInWindow)[0]
+            assertTrue("$x", left >= 0 && left + x.width <= a.window.decorView.width && x.width >= x.minimumWidth)
+            if (x is ImageView) assertEquals("$x", x.layoutParams.width, x.width)
+        }
+        // Scrolled out of sight it has no place on the screen.
+        fun box(x: View) = android.graphics.Rect().also { if (!x.getGlobalVisibleRect(it)) it.setEmpty() }
         for (x in inside) for (y in inside) if (x !== y)
             assertFalse("$x $y", !box(x).isEmpty && !box(y).isEmpty && android.graphics.Rect.intersects(box(x), box(y)))
     }
@@ -1631,4 +2025,6 @@ class VaultsTest : TestConnections("real") {
 
     /** A small screen with large letters. */
     @Test @Config(qualifiers = "de-w320dp-h568dp-xhdpi", fontScale = 1.5f) fun withLargeLetters() = pictures("gross")
+
+    @Test @Config(qualifiers = "de-w851dp-h393dp-land-xhdpi") fun onItsSide() = pictures("quer")
 }
