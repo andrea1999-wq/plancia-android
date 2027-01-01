@@ -136,6 +136,38 @@ class StepCaTest : TestConnections("stepCa") {
         assertEquals("Annullato", connect("s") { null }.out)
     }
 
+    private val outdated = "La password salvata non va più bene: cambiala nella sessione, in \"Altre opzioni\".\n\n"
+
+    private fun change(vararg more: Pair<String, Any>) =
+        put(JSONObject(a.archive.item("k")!!.toString()).apply { more.forEach { (k, v) -> put(k, v) } })
+
+    /** In the vault, if the user wants it there: no more questions, also after the lock. */
+    @Test
+    fun savedPassword() {
+        put(key("fisso").put("password", password), s("s", "fisso"))
+        remember("s", hostPrint())
+        val n = signs()
+        quiet("s")
+        relock()
+        quiet("s")
+        assertEquals(n + 2, signs())
+        // No longer good: it says so, asks, and doesn't touch the saved one.
+        change("password" to "vecchia")
+        relock()
+        var t = 0
+        val r = works("s", asksFor, asksFor) { listOf(if (t++ == 0) "no" else password) }
+        assertTrue("$r", r.asked[0].text.startsWith(outdated + "Sessione: "))
+        assertTrue("$r", r.asked[1].text.startsWith("Password sbagliata: riprova.\n\nSessione: "))
+        assertEquals("vecchia", a.archive.item("k")!!.s("password"))
+        quiet("s")
+        // Forgotten, or empty: asked as always.
+        for (x in listOf(JSONObject.NULL, "")) {
+            change("password" to x)
+            relock()
+            assertTrue(works("s", asksFor).asked[0].text.startsWith("Sessione: "))
+        }
+    }
+
     private fun hostPrint() =
         Ssh.fingerprint(Motore.decoded(File(c!!.getString("dir"), "host.pub").readText().split(' ')[1]))
 
@@ -380,6 +412,11 @@ class StepCaTest : TestConnections("stepCa") {
         assertTrue(connect("x").out.contains("non accetta il certificato"))
         var t = 0
         works("s", asks, asks) { listOf(if (t++ == 0) password else "altra-pw-test") }
+        // The same if the old one was saved.
+        change("password" to password)
+        relock()
+        val r = works("s", asks) { listOf("altra-pw-test") }
+        assertTrue("$r", r.asked[0].text.startsWith(outdated))
     }
 
     private fun vpn(config: String) =
@@ -693,7 +730,7 @@ class StepCaTest : TestConnections("stepCa") {
         touch("Modifica")
         touch("Continua")
         until("i provisioner") { "fisso (password)" in shown() }
-        type(2, "La mia")
+        type(3, "La mia")
         type(0, "$url/")
         assertFalse("Provisioner" in shown())
         touch("Continua")
@@ -704,6 +741,7 @@ class StepCaTest : TestConnections("stepCa") {
             listOf("La mia", url, k.s("privateKey")),
             listOf(y.name, y.getJSONObject("stepCa").s("url"), y.s("privateKey")),
         )
+        assertFalse(y.has("password"))
         settle()
         touch("Modifica")
         touch("Elimina")
@@ -716,5 +754,73 @@ class StepCaTest : TestConnections("stepCa") {
         touch("Configura…")
         relock()
         assertFalse("Indirizzo della CA" in shown())
+    }
+
+    /** Typed in the page, kept when something else changes, never shown, forgotten on request. */
+    @Test
+    fun passwordInThePage() {
+        // As the PC writes it, also with something this version doesn't know.
+        put(key("fisso").put("password", password).put("di-domani", 1), s("s", "fisso"))
+        remember("s", hostPrint())
+        val (label, saved) = "Password del provisioner (facoltativa)" to "Già salvata. Scrivi per cambiarla."
+        val empty = "Se la scrivi, resta nell'archivio. Vuota = te la chiede una volta, finché Plancia non si blocca."
+        fun edit(then: () -> Unit): JSONObject {
+            a.go(EditPage(a, a.archive.item("s")))
+            settle()
+            touch("Modifica")
+            assertFalse(label in shown())
+            touch("Continua")
+            until("i provisioner") { "Provisioner" in shown() }
+            then()
+            touch("Salva")
+            touch("Salva")
+            return a.archive.item("k")!!
+        }
+        /** Gone = not there, or not visible. */
+        fun there(t: String) =
+            views().filterIsInstance<android.widget.TextView>().any { it.text.toString() == t && it.isShown }
+        fun field() = views().filterIsInstance<android.widget.EditText>().toList()[2]
+        val x = edit {
+            assertTrue(there(label) && there(saved) && there("Dimentica") && !there(empty))
+            assertEquals("" to "••••••••", field().text.toString() to field().hint.toString())
+            assertFalse(views().any { password in "${it.contentDescription}" } || password in shown())
+            capture("stepca-password-salvata")
+            type(3, "La mia")
+        }
+        assertEquals(listOf("La mia", password, 1), listOf(x.name, x.s("password"), x.getInt("di-domani")))
+        quiet("s")
+        // Another one, as it is typed.
+        val y = edit {
+            type(2, " nuova ")
+            assertTrue(there(empty) && !there(saved) && !there("Dimentica"))
+            assertNotNull(field().transformationMethod)
+        }
+        assertEquals(" nuova ", y.s("password"))
+        relock()
+        works("s", asksFor)
+        // Too long: nothing is saved.
+        edit {
+            type(2, "x".repeat(501))
+            touch("Salva")
+            assertTrue(there("Valore non valido"))
+            type(2, password)
+        }
+        assertEquals(password, a.archive.item("k")!!.s("password"))
+        // In the browser there is none.
+        val z = edit {
+            touch("fisso (password)")
+            touch("browser (browser)")
+            assertFalse(there(label))
+        }
+        assertFalse(z.toString(), z.has("password"))
+        change("stepCa" to key("fisso").get("stepCa"), "password" to password)
+        val w = edit {
+            touch("Dimentica")
+            assertTrue(there(empty) && !there("Dimentica") && field().hint.isEmpty())
+            capture("stepca-password-dimenticata")
+        }
+        assertFalse(w.has("password"))
+        relock()
+        works("s", asksFor)
     }
 }

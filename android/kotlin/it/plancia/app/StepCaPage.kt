@@ -16,6 +16,8 @@ class StepCaPage(
 ) : Page(m) {
     private val a = m.archive
     private val f = JSONObject()
+    /** What was typed: null = the saved one stays. It is never shown. */
+    private var password: String? = null
     /** Name and kind, once the CA has answered. */
     private var list: List<Pair<String, String>>? = null
     private var busy = false
@@ -99,6 +101,7 @@ class StepCaPage(
                 },
                 v.wide(),
             )
+            if (byPassword()) choices.addView(passwordField(), v.wide())
             choices.addView(
                 v.labelled(T.r("Nome"), v.field(f.name, placeholder = f.s("provisioner")) { f.put("name", it) }),
                 v.wide(),
@@ -108,6 +111,41 @@ class StepCaPage(
         action.text = T.r(if (list == null) "Continua" else "Salva")
         up(action)
         if (before != null) up(v.button(T.r("Elimina"), Widgets.Kind.RED_TEXT) { remove(before.id) })
+    }
+
+    private fun byPassword() = list?.find { it.first == f.s("provisioner") }?.second == "JWK"
+
+    private fun passwordField(): View {
+        fun saved() = password == null && !before?.s("password").isNullOrEmpty()
+        val note = v.label("", 13, Colors.MUTED)
+        lateinit var forget: View
+        fun says() {
+            note.text =
+                T.r(
+                    if (saved()) "Già salvata. Scrivi per cambiarla."
+                    else
+                        "Se la scrivi, resta nell'archivio. Vuota = te la chiede una volta, finché Plancia non si blocca."
+                )
+            forget.visibility = if (saved()) View.VISIBLE else View.GONE
+        }
+        val field =
+            v.field(password ?: "", Widgets.InputKind.PASSWORD, if (saved()) "••••••••" else "") {
+                password = it
+                says()
+            }
+        forget =
+            v.button(T.r("Dimentica")) {
+                password = ""
+                field.hint = ""
+                says()
+            }
+        says()
+        return v.column(
+            v.labelled(T.r("Password del provisioner (facoltativa)"), field),
+            note,
+            v.row(forget),
+            spacing = 5,
+        )
     }
 
     private fun says(s: String) {
@@ -150,12 +188,14 @@ class StepCaPage(
         val old = a.item(before?.id)
         val n =
             try {
-                Motore.stepCa("voce", "voce" to f, "nuova" to (old == null)) as JSONObject
+                // Without a password to type there is none to keep.
+                val typed = JSONObject(f.toString()).put("password", if (byPassword()) password else "")
+                Motore.stepCa("voce", "voce" to typed, "nuova" to (old == null)) as JSONObject
             } catch (e: Exception) {
                 return says(e.message ?: "")
             }
         val o = JSONObject((old ?: JSONObject().put("id", UUID.randomUUID().toString())).toString()).put("type", "key")
-        for (k in n.keys()) o.put(k, n.get(k))
+        for (k in n.keys()) if (n.isNull(k)) o.remove(k) else o.put(k, n.get(k))
         a.put(o) { e -> m.runOnUiThread { if (e != null) says(e) else finish(o.id) } }
     }
 

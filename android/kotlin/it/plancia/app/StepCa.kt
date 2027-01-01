@@ -286,8 +286,8 @@ class StepCa(private val r: Connections) {
 
     // ---------- with the password ----------
     /**
-     * The provisioner's key; whoever calls erases it. The password is asked once until Plancia locks, and checked here:
-     * it never leaves the phone.
+     * The provisioner's key; whoever calls erases it. The password comes from the vault, if the user saved it there, or
+     * is asked once until Plancia locks. It is checked here: the CA never gets it.
      */
     private fun opened(k: JSONObject, p: JSONObject, about: String, closed: () -> Boolean): Secret {
         val jwe = p.s("encryptedKey")
@@ -295,7 +295,32 @@ class StepCa(private val r: Connections) {
             ?.let {
                 return it
             }
+        /** Null = wrong password. */
+        fun open(typed: String): Secret? {
+            val password = typed.toByteArray()
+            try {
+                val key = Motore.openProvisioner(password, jwe)
+                keep(k) { g ->
+                    g.jwk?.second?.wipe()
+                    g.jwk = jwe to key.copy()
+                }
+                return key
+            } catch (e: WrongPassword) {
+                return null
+            } catch (e: Exception) {
+                throw Way.Trouble(T.r("Plancia non sa usare la chiave del provisioner {0}", p.name))
+            } finally {
+                password.fill(0)
+            }
+        }
         var wrong = ""
+        val saved = k.s("password")
+        if (saved.isNotEmpty()) {
+            open(saved)?.let {
+                return it
+            }
+            wrong = T.r("La password salvata non va più bene: cambiala nella sessione, in \"Altre opzioni\".") + "\n\n"
+        }
         repeat(3) {
             val note = T.r("Serve per il certificato SSH. Resta sul telefono e Plancia la dimentica quando si blocca.")
             // Ten minutes: it may be in a password manager.
@@ -309,21 +334,10 @@ class StepCa(private val r: Connections) {
                         outcome = it,
                     )
                 } ?: throw cancelled()
-            val password = a[0].toByteArray()
-            try {
-                val key = Motore.openProvisioner(password, jwe)
-                keep(k) { g ->
-                    g.jwk?.second?.wipe()
-                    g.jwk = jwe to key.copy()
-                }
+            open(a[0])?.let { key ->
                 return key
-            } catch (e: WrongPassword) {
-                wrong = T.r("Password sbagliata: riprova.") + "\n\n"
-            } catch (e: Exception) {
-                throw Way.Trouble(T.r("Plancia non sa usare la chiave del provisioner {0}", p.name))
-            } finally {
-                password.fill(0)
             }
+            wrong = T.r("Password sbagliata: riprova.") + "\n\n"
         }
         throw Way.Trouble(T.r("La password del provisioner {0} è sbagliata", p.name))
     }
