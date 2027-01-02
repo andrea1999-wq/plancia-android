@@ -80,10 +80,10 @@ object Identity {
             ?: if (neighbours.size == l.size) savedFingerprint(a, oldKey(x)) else null
     }
 
-    /** Where this fingerprint is kept for `x`: its own entry, those that share it, and the old one. */
-    fun entries(a: Items, x: JSONObject, fingerprint: String) =
+    /** The entries that would still let another key in: its own, those that share it, and the old one. */
+    fun others(a: Items, x: JSONObject, fingerprint: String) =
         (sameAddress(a, x).filter { sameWay(x, it) }.map(::keyOf) + keyOf(x) + oldKey(x)).filter {
-            savedFingerprint(a, it) == fingerprint
+            savedFingerprint(a, it).let { k -> k != null && k != fingerprint }
         }
 
     /** Another saved server, at the same address but elsewhere, that has exactly this identity. */

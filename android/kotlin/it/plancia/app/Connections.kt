@@ -131,12 +131,12 @@ class Connections(val m: MainActivity) {
         write(JSONObject().put("id", Identity.keyOf(s)).put("type", "hostkey").put("fingerprint", now))
 
     /**
-     * The user let a CA take the place of this fingerprint: from now on that key raises the alarm again, here and in
-     * the sessions that share it.
+     * A CA answers for this key: from now on any other raises the alarm again, here and in the sessions that share the
+     * fingerprint.
      */
-    fun forget(s: JSONObject, fingerprint: String) = m.runOnUiThread {
+    fun only(s: JSONObject, fingerprint: String) = m.runOnUiThread {
         if (m.archive.state == Archive.State.UNLOCKED)
-            for (id in Identity.entries(m.archive, s, fingerprint)) m.archive.remove(id, m::saved)
+            for (id in Identity.others(m.archive, s, fingerprint)) m.archive.remove(id, m::saved)
     }
 
     fun passwordAllowed(s: JSONObject, how: String) {
