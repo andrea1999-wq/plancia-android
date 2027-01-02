@@ -1,0 +1,98 @@
+name: Release
+# From a v0.0.0 tag to a draft release: the APK built here, signed, and with GitHub's attestation of where it comes from.
+# Started by hand it does the same with throwaway keys, without attestation or draft: it is for testing.
+#
+# On a tag it does nothing until the variable RELEASE_FROM_GITHUB is "yes" (Settings → Secrets and variables → Actions):
+# until then the APK is built on the publisher's PC. Before turning it on, once: Settings → Environments → "release",
+# with yourself as "Required reviewer", only "v*" tags, and two secrets:
+#   ANDROID_SIGNING_P12        base64 -w0 android/firma/plancia.p12
+#   ANDROID_SIGNING_PASSWORD   the content of android/firma/password.txt
+# The key of the updates (firma/aggiornamenti.pem) stays on the PC: without the card signed with it no phone updates.
+#
+# Every time: push the tag, approve the signature and, when the draft is ready, finish it from the PC:
+#   gh release download v0.0.0 -D uscita && for f in uscita/*; do gh attestation verify "$f" -R andrea1999-wq/plancia-android; done
+#   node scripts/schede.mjs note.md uscita/Plancia-0.0.0.apk
+#   gh release upload v0.0.0 uscita/aggiornamento-android.json && gh release edit v0.0.0 --notes-file note.md --draft=false
+on:
+  push: { tags: ["v[0-9]*"] }
+  workflow_dispatch:
+permissions: {}
+jobs:
+  apk:
+    if: github.event_name == 'workflow_dispatch' || vars.RELEASE_FROM_GITHUB == 'yes'
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    permissions: { contents: read }
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with: { persist-credentials: false, submodules: true }
+      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5
+        with: { node-version: 22 }
+      - name: The tag matches the version
+        if: github.ref_type == 'tag'
+        run: |
+          v=$(sed -n 's/^version = "\(.*\)"/\1/p' engine/Cargo.toml | head -1)
+          [ "$GITHUB_REF_NAME" = "v$v" ] || { echo "::error::Tag $GITHUB_REF_NAME, but engine/Cargo.toml says $v"; exit 1; }
+      - run: npm ci --ignore-scripts && rustup target add aarch64-linux-android
+      # No cache: what is published is made from scratch, from files checked by their fingerprint.
+      - run: node scripts/strumenti.mjs android
+      # With a throwaway key: the real one comes in the next job.
+      - run: node scripts/android.mjs
+        env: { CI: "" }
+      # The sources of OpenVPN and of what is built into it.
+      - run: cp android/strumenti/sorgenti-openvpn.tar.gz uscita/
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with: { name: apk-unsigned, path: uscita/*, if-no-files-found: error, retention-days: 7 }
+
+  # A job of its own: the key never passes where npm, cargo and other people's code run.
+  sign:
+    needs: apk
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    environment: ${{ github.ref_type == 'tag' && 'release' || '' }}
+    permissions: {}
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with: { name: apk-unsigned, path: uscita }
+      - name: Key
+        env:
+          P12: ${{ secrets.ANDROID_SIGNING_P12 }}
+          PASSWORD: ${{ secrets.ANDROID_SIGNING_PASSWORD }}
+        run: |
+          umask 077; mkdir "$RUNNER_TEMP/key"; cd "$RUNNER_TEMP/key"
+          if [ "$GITHUB_REF_TYPE" = tag ]; then
+            [ -n "$P12" ] && [ -n "$PASSWORD" ] || { echo "::error::ANDROID_SIGNING_P12 or ANDROID_SIGNING_PASSWORD is missing in the release environment"; exit 1; }
+            printf %s "$P12" | base64 -d > plancia.p12; printf %s "$PASSWORD" > password.txt
+          else
+            openssl rand -hex 24 > password.txt
+            keytool -genkeypair -keystore plancia.p12 -storetype PKCS12 -storepass:file password.txt -alias plancia -keyalg RSA -keysize 4096 -validity 30 -dname CN=Test
+          fi
+      - name: Signature
+        env:
+          # The certificate of the versions already published: with another one the phones refuse the update.
+          CERTIFICATE: 582b188c5cca49a38f794765ae2e1b8083761ecfd6dc1b13efcde142791df483
+        run: |
+          apksigner=$(find "$ANDROID_HOME/build-tools" -name apksigner | sort -V | tail -1)
+          for f in uscita/*.apk; do
+            "$apksigner" sign --ks "$RUNNER_TEMP/key/plancia.p12" --ks-pass "file:$RUNNER_TEMP/key/password.txt" --ks-key-alias plancia --v4-signing-enabled false "$f"
+            "$apksigner" verify --print-certs --min-sdk-version 26 "$f" | tee "$RUNNER_TEMP/certificate"
+            [ "$GITHUB_REF_TYPE" != tag ] || grep -q "certificate SHA-256 digest: $CERTIFICATE\$" "$RUNNER_TEMP/certificate" || { echo "::error::This is not the certificate of the published versions"; exit 1; }
+          done
+      - if: always()
+        run: rm -rf "$RUNNER_TEMP/key"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with: { name: apk, path: uscita/*, if-no-files-found: error, retention-days: 7 }
+
+  draft:
+    if: github.ref_type == 'tag'
+    needs: sign
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions: { contents: write, id-token: write, attestations: write }
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with: { name: apk, path: uscita }
+      - uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with: { subject-path: uscita/* }
+      - env: { GH_TOKEN: "${{ github.token }}", GH_REPO: "${{ github.repository }}" }
+        run: gh release create "$GITHUB_REF_NAME" --draft --verify-tag --title "Plancia ${GITHUB_REF_NAME#v}" --notes "" uscita/*
