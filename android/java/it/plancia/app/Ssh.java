@@ -100,6 +100,17 @@ public final class Ssh implements Shell {
         Cert own(byte[] key);
     }
 
+    /**
+     * When a server is asked for a certificate. FIRST: a CA covers it. LAST: no CA does, so the key is that of always; only
+     * a server that has nothing else shows a certificate, and then the key inside counts like any other. NEVER: a CA covers
+     * it, but the certificate wasn't valid.
+     */
+    private enum Ask {
+        FIRST,
+        LAST,
+        NEVER
+    }
+
     /** Experimental post-quantum methods, from the advanced settings. The established ones are always on. */
     public static volatile boolean pqc;
 
@@ -124,7 +135,7 @@ public final class Ssh implements Shell {
         JSch.setConfig(
                 "kex",
                 JSch.getConfig("kex").replace(ML, ML + "," + SN + "," + SN + "@openssh.com"));
-        // JSch would ask every server for a certificate: see `Certs.asks`.
+        // JSch would ask every server for a certificate first: see `Ask`.
         JSch.setConfig(
                 "server_host_key",
                 JSch.getConfig("server_host_key").replaceAll("[^,]*" + CERT + ",", ""));
@@ -415,7 +426,7 @@ public final class Ssh implements Shell {
                 });
         Session s = j.getSession("plancia", h.host, h.port);
         s.setConfig("StrictHostKeyChecking", "yes");
-        old(s, h.legacy, c != null);
+        old(s, h.legacy, c != null ? Ask.FIRST : Ask.LAST);
         s.setProxy(tap);
         try {
             s.connect(4000);
@@ -627,9 +638,9 @@ public final class Ssh implements Shell {
 
     /**
      * Normally no SHA-1. With "legacy" the outdated methods come last: they are used only if the device knows nothing
-     * better. `certs` only for a server that a CA covers: certificates come first.
+     * better.
      */
-    private static void old(Session s, boolean legacy, boolean certs) {
+    private static void old(Session s, boolean legacy, Ask certs) {
         if (pqc) {
             String last = SN + "@openssh.com", nist = "mlkem768nistp256-sha256,mlkem1024nistp384-sha384";
             s.setConfig("kex", s.getConfig("kex").replace(last, last + "," + nist));
@@ -646,9 +657,12 @@ public final class Ssh implements Shell {
                         {"cipher.s2c", "aes256-cbc,aes192-cbc,aes128-cbc,3des-cbc"},
                         {"cipher.c2s", "aes256-cbc,aes192-cbc,aes128-cbc,3des-cbc"}
                     }) s.setConfig(x[0], s.getConfig(x[0]) + "," + x[1]);
-        if (certs) {
-            String plain = s.getConfig("server_host_key");
-            s.setConfig("server_host_key", plain.replace(",", CERT + ",") + CERT + "," + plain);
+        if (certs != Ask.NEVER) {
+            String plain = s.getConfig("server_host_key"),
+                    signed = plain.replace(",", CERT + ",") + CERT;
+            s.setConfig(
+                    "server_host_key",
+                    certs == Ask.FIRST ? signed + "," + plain : plain + "," + signed);
             // JSch knows no CAs: it hands us the key inside, and the engine judges the certificate.
             s.setConfig("host_certificate_to_key_fallback", "yes");
         }
@@ -707,7 +721,7 @@ public final class Ssh implements Shell {
         try {
             if (c != null && c.asks())
                 try {
-                    return attempt(h, route, label, target, who, c, k, pass, true, odd);
+                    return attempt(h, route, label, target, who, c, k, pass, Ask.FIRST, odd);
                 } catch (Exception e) {
                     if (closed || odd[0] == null) throw e;
                     // A certificate that isn't valid: once more without asking for one, so that the
@@ -716,7 +730,8 @@ public final class Ssh implements Shell {
                         sessions.remove(sessions.size() - 1);
                     }
                 }
-            return attempt(h, route, label, target, who, c, k, pass, false, odd);
+            Ask certs = c != null && c.asks() ? Ask.NEVER : Ask.LAST;
+            return attempt(h, route, label, target, who, c, k, pass, certs, odd);
         } finally {
             if (k != null) k.dispose();
         }
@@ -731,7 +746,7 @@ public final class Ssh implements Shell {
             final Certs c,
             final KeyPair k,
             byte[] pass,
-            boolean certs,
+            Ask certs,
             final String[] odd)
             throws Exception {
         final JSch j = new JSch();
@@ -748,7 +763,7 @@ public final class Ssh implements Shell {
                                 d = dial(h, label, c);
                             }
                         };
-        final Tap tap = certs ? new Tap(road) : null;
+        final Tap tap = certs == Ask.FIRST ? new Tap(road) : null;
         final boolean[] seen = {false};
         j.setHostKeyRepository(
                 new Keys() {

@@ -152,14 +152,13 @@ class CertTest {
     private fun connect(id: String, answer: (Question) -> List<String>? = { listOf() }): Result {
         val asked = ArrayList<Question>()
         val x = a.archive.item(id)!!
-        val r =
-            CompletableFuture.supplyAsync {
-                try {
-                    a.connections.runRemote(x, "echo x$((6*7))", 20).out.trim()
-                } catch (e: Exception) {
-                    e.message ?: e.toString()
-                }
+        val r = CompletableFuture.supplyAsync {
+            try {
+                a.connections.runRemote(x, "echo x$((6*7))", 20).out.trim()
+            } catch (e: Exception) {
+                e.message ?: e.toString()
             }
+        }
         val end = System.currentTimeMillis() + 60000
         while (!r.isDone) {
             assertTrue("troppo tempo: $asked", System.currentTimeMillis() < end)
@@ -449,12 +448,53 @@ class CertTest {
     @Test
     fun onlyWithACertificate() {
         put(key(), s("s", "presentaSolo"), s("v", "presentaScaduto"))
-        fails("s", "si presenta solo con un certificato: aggiungi la sua CA nelle impostazioni")
+        // Without a CA the key inside counts, as if the server had shown it by itself.
+        for (x in listOf("s", "v")) {
+            asks(x, false, "Prima connessione", print("h-ed"))
+            assertEquals(null to print("h-ed"), level(x) to saved(x))
+            quiet(x)
+        }
+        // Another one than the last time.
+        remember("v", print("h-ec"))
+        asks("v", true, "è cambiata", print("h-ec"), print("h-ed"))
+        drop(Identity.keyOf(a.archive.item("v")!!))
         put(ca())
         quiet("s")
+        assertEquals("ca", level("s"))
+        // With a CA a certificate that isn't valid is no way in, whatever key is inside.
         fails("v", "Il certificato di 127.0.0.1:${port("presentaScaduto")} non è valido", "è scaduto il 2020-01-02")
+        // Saved in two places the CA doesn't count: the same as without, and it is said why.
         put(s("w", "presentaSolo", "folder" to "Altrove"))
-        fails("s", "qui non conta: lo stesso indirizzo è salvato anche in")
+        asks(
+            "w",
+            true,
+            "qui non conta: lo stesso indirizzo è salvato anche in",
+            "sta rispondendo il server già salvato",
+        )
+    }
+
+    /** Once the CA counts, a new key needs no question. The earlier one goes all the same. */
+    @Test
+    fun aNewKeyFromTheCa() {
+        var now = "nuova"
+        relay { port(now) }
+            .use { door ->
+                val at = "port" to door.localPort
+                put(key(), s("s", now, at), s("f", now, at, "kind" to "sftp"))
+                asks("s", false, "Prima connessione", print("h-ec"))
+                remember("f", print("h-ec"))
+                put(ca())
+                // The same key, now with a certificate.
+                now = "buonoEc"
+                quiet("s")
+                assertEquals("ca" to print("h-ec"), level("s") to saved("s"))
+                now = "buono"
+                quiet("s")
+                assertEquals(listOf("ca", null, null), listOf(level("s"), saved("s"), saved("f")))
+                // Whoever has the old key doesn't get in any more.
+                now = "nuova"
+                asks("s", true, "ma non ne ha mandato nessuno", "Le altre volte ne aveva uno valido.", print("h-ec"))
+            }
     }
 
     /** Bridge and server have certificates; SFTP goes the same way. */
