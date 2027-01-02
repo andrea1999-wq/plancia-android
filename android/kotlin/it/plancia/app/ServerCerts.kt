@@ -36,8 +36,9 @@ class ServerCerts(
                 // Two customers can have certificates from the same CA: if this is a server saved elsewhere, the
                 // question is the usual one, and so is what is remembered.
                 Identity.twin(items, x, now) != null -> r.confirmIdentity(x, known, now, items)
-                known == null || had -> true
-                // After a yes the old key raises the alarm again: perhaps it was changed because someone had stolen it.
+                known == null -> true
+                // The old key raises the alarm again: perhaps it was changed because someone had stolen it.
+                had -> true.also { r.only(x, now) }
                 else ->
                     r.waitForAnswer {
                             Question(
@@ -52,7 +53,7 @@ class ServerCerts(
                                 outcome = it,
                             )
                         }
-                        ?.let { r.forget(x, known) } != null
+                        ?.let { r.only(x, now) } != null
             }
         if (on) r.passwordAllowed(x, "ca")
         return on
