@@ -41,8 +41,12 @@ interface Fingerprints {
     fun turnOff()
 }
 
-/** Named after a folder or an address: two vaults can have the same by chance. */
-private val BY_CHANCE = setOf("gruppo", "hostkey", "sicurezza")
+/** Name and colour of the vault itself, so that it is called the same everywhere. One entry, with a fixed id. */
+const val LABEL = "archivio"
+/**
+ * Named after a folder or an address, or the same in every vault: two can have it without having anything in common.
+ */
+private val BY_CHANCE = setOf("gruppo", "hostkey", "sicurezza", LABEL)
 
 /**
  * Nothing says that these are two states of the same vault: not one entry in common. That holds also after a change of
@@ -52,7 +56,9 @@ private val BY_CHANCE = setOf("gruppo", "hostkey", "sicurezza")
  */
 internal fun strangers(a: List<JSONObject>, b: List<JSONObject>): Boolean {
     // The seal of the AI log is no content, but its id is random too: who shares it is the same vault.
-    fun content(l: List<JSONObject>) = l.any { !it.optBoolean("deleted") && it.optString("type") != "sigillo" }
+    fun content(l: List<JSONObject>) = l.any {
+        !it.optBoolean("deleted") && it.optString("type") != "sigillo" && it.optString("type") != LABEL
+    }
     fun random(l: List<JSONObject>) = l.filter { it.optString("type") !in BY_CHANCE }.map { it.optString("id") }.toSet()
     return (content(a) || content(b)) && (random(a) intersect random(b)).isEmpty()
 }

@@ -48,7 +48,11 @@ object Colors {
     /** In the order in which they are proposed for a vault, as on the PC: next to each other they are easy to tell. */
     val PROPOSED = listOf("blu", "verde", "arancio", "viola", "acqua", "rosa", "giallo", "rosso")
 
-    fun named(c: String) = GROUPS[c]?.toInt()
+    /** The user's own, chosen on the PC, are written as they are: `#rrggbb`. */
+    fun named(c: String) =
+        GROUPS[c]?.toInt() ?: if (OWN.matches(c)) c.substring(1).toInt(16) or 0xFF000000.toInt() else null
+
+    private val OWN = Regex("#[0-9a-fA-F]{6}")
 
     /** For those who use a screen reader. */
     fun says(c: String) =
@@ -61,7 +65,7 @@ object Colors {
             "blu" -> T.r("Blu")
             "viola" -> T.r("Viola")
             "rosa" -> T.r("Rosa")
-            else -> T.r("Nessuno")
+            else -> if (named(c) == null) T.r("Nessuno") else T.r("Un colore a scelta")
         }
 
     /** A group's tint: its own or that of the group that contains it. */
@@ -279,7 +283,7 @@ class Widgets(val c: Context) {
             )
         }
         val l =
-            (listOf("") + Colors.names).map { k ->
+            (listOf("") + Colors.names + listOfNotNull(value.takeIf { it.startsWith("#") })).map { k ->
                 ImageView(c).apply {
                     scaleType = ImageView.ScaleType.CENTER
                     contentDescription = Colors.says(k)

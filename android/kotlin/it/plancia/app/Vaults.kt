@@ -91,7 +91,14 @@ class Vaults(private val c: Context, private val p: Preferences) {
     }
 
     // ---------- the list ----------
-    private fun entry(id: String, name: String) = JSONObject().put("id", id).put("name", name)
+    /**
+     * `at` = when name and colour were chosen, see `agree`: 0 = nobody has, 1 = only what it was called here at first.
+     */
+    private fun entry(id: String, name: String, at: Long = 0) =
+        JSONObject().put("id", id).put("name", name).put("at", at)
+
+    private val JSONObject.at
+        get() = optLong("at", 1)
 
     private fun entries(b: JSONObject): MutableList<JSONObject> =
         b.getJSONArray("vaults").let { l -> MutableList(l.length()) { l.getJSONObject(it) } }
@@ -208,11 +215,13 @@ class Vaults(private val c: Context, private val p: Preferences) {
         val l = synchronized(LOCK) { entries(read()) }
         val one = l.first { it.s("id").isEmpty() }
         if (first != null) {
-            one.put("name", goodName(l, "", first))
+            val n = goodName(l, "", first)
+            if (n != one.name) one.put("at", System.currentTimeMillis())
+            one.put("name", n)
             if (one.s("color").isEmpty()) one.put("color", Colors.PROPOSED.first { it != color })
         }
         val n = goodName(l, null, name)
-        val given = if (first == null) null else entry("", one.name).put("color", one.s("color"))
+        val given = if (first == null) null else entry("", one.name, one.at).put("color", one.s("color"))
         val off = l.off(n)
         if (off != null) {
             if (!back) throw TakenOff()
@@ -223,11 +232,12 @@ class Vaults(private val c: Context, private val p: Preferences) {
             return all.find { it.id == off.s("id") } ?: throw Exception(T.r("Questo archivio non è più nell'elenco"))
         }
         val id = ByteArray(6).also(SecureRandom()::nextBytes).joinToString("") { "%02x".format(it) }
-        return Vault(c, p, entry(id, n).put("color", color).put("first", given), true)
+        return Vault(c, p, entry(id, n, 1).put("color", color).put("first", given), true)
     }
 
     private fun give(l: List<JSONObject>, first: JSONObject?) {
-        if (first != null) l.first { it.s("id").isEmpty() }.put("name", first.name).put("color", first.s("color"))
+        if (first != null)
+            l.first { it.s("id").isEmpty() }.put("name", first.name).put("color", first.s("color")).put("at", first.at)
     }
 
     /**
@@ -240,7 +250,32 @@ class Vaults(private val c: Context, private val p: Preferences) {
     }
 
     fun edit(v: Vault, name: String, color: String) = change { l, _ ->
-        l.of(v).put("name", goodName(l, v.id, name)).put("color", color)
+        val e = l.of(v)
+        e.put("name", goodName(l, v.id, name))
+            .put("color", color)
+            .put("at", maxOf(System.currentTimeMillis(), e.at + 1))
+    }
+
+    /** Do the list and the vault say something different about its name? `own` = what the vault says. */
+    fun differ(v: Vault, own: JSONObject?) = several && !v.isNew && v.entry.at != (own?.optLong("updatedAt") ?: 0)
+
+    /**
+     * Name and colour travel with the vault, so that it is called the same on every device. The list has them too, for
+     * when it is locked. The newer of the two counts. Returns what has to be written in the vault, or null. The same as
+     * `agree` in src-tauri/src/vaults.rs.
+     */
+    fun agree(v: Vault, own: JSONObject?): JSONObject? {
+        val at = own?.optLong("updatedAt") ?: 0
+        if (v.entry.at > at)
+            return if (v.name == T.r("Principale")) null
+            else JSONObject().put("id", LABEL).put("type", LABEL).put("name", v.name).put("color", v.color)
+        change { l, _ ->
+            val e = l.of(v).put("at", at)
+            // Another vault may be called like that on this phone: then the name from here stays.
+            runCatching { goodName(l, v.id, own!!.name) }.onSuccess { e.put("name", it) }
+            own?.s("color")?.let { if (it.isEmpty() || Colors.named(it) != null) e.put("color", it) }
+        }
+        return null
     }
 
     /** Why this one can't be taken off the list now, or null. `open` = the one in use. */

@@ -127,7 +127,8 @@ class SettingsPage(m: MainActivity) : Page(m) {
                 )
             )
         }
-        up(v.button(T.r("Un altro archivio") + "…") { m.addVault() })
+        // Two lines on a narrow phone with large letters.
+        up(v.button(T.r("Apri un altro archivio") + "…") { m.addVault() }.apply { isSingleLine = false })
         head(T.r("Aspetto"))
         val languages = m.languages
         val l = languages.indexOfFirst { it.first == m.prefs.language }

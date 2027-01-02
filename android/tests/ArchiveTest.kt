@@ -409,6 +409,10 @@ class ArchiveTest {
         // A seal in common is enough, a folder isn't.
         assertFalse(strangers(listOf(seal("x"), s("9")), listOf(seal("x"))))
         assertTrue(strangers(a, listOf(folder)) && strangers(listOf(folder), listOf(folder, s("2"))))
+        // A name isn't content, and both having one says nothing: the id is the same everywhere.
+        val name = JSONObject().put("id", LABEL).put("type", LABEL)
+        assertTrue(strangers(a + name, b + name) && strangers(a + name, listOf(name)))
+        assertFalse(strangers(listOf(name), listOf(seal("x"))))
         // What was deleted there still says that it is the same one.
         assertFalse(strangers(a, b + deleted("1")))
     }

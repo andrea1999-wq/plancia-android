@@ -62,7 +62,7 @@ fun MainActivity.chooseVault() {
                 }
         v.column(v.label(T.r("Altri archivi"), 19, strong = true).apply { setPadding(0, 0, 0, v.dp(8)) }).apply {
             for (x in vaults.all) if (x.id != vault.id) addView(entry(v.spot(x), x.name) { openVault(x) }, v.wide())
-            addView(entry(v.figure(v.icon("plus"), 20), T.r("Un altro archivio") + "…") { addVault() }, v.wide())
+            addView(entry(v.figure(v.icon("plus"), 20), T.r("Apri un altro archivio") + "…") { addVault() }, v.wide())
         }
     }
 }
@@ -96,7 +96,7 @@ fun MainActivity.openVault(x: Vault) {
 /** With the second vault the first needs a name too, and gets it in the same step. Until then it was just "Plancia". */
 fun MainActivity.addVault() =
     vaultForm(
-        T.r("Nuovo archivio"),
+        T.r("Apri un altro archivio"),
         null,
         T.r("Sul telefono si apre un archivio creato sul PC: poi scrivi la sua password e scegli il suo file."),
         T.r("Continua"),
@@ -139,7 +139,10 @@ private fun <R> MainActivity.vaultForm(
     lateinit var enter: TextView
     val first =
         if (x != null || vaults.several) null
-        else v.field(vaults.firstName(), fill = Colors.BACKGROUND).apply { setSelectAllOnFocus(true) }
+        else
+            v.field(archive.item(LABEL)?.name ?: vaults.firstName(), fill = Colors.BACKGROUND).apply {
+                setSelectAllOnFocus(true)
+            }
     sheet { close ->
         val error = v.label("", 16, Colors.BAD).apply { visibility = View.GONE }
         fun go() {
@@ -178,7 +181,7 @@ private fun <R> MainActivity.vaultForm(
         v.column(v.label(title, 19, strong = true), spacing = 16).apply {
             if (note != null) addView(v.label(note, 16, Colors.MUTED), v.wide())
             addView(
-                v.labelled(if (first == null) T.r("Nome") else T.r("Nome del nuovo archivio"), name),
+                v.labelled(if (first == null) T.r("Nome") else T.r("Nome dell'archivio"), name),
                 v.wide(),
             )
             addView(
@@ -188,7 +191,9 @@ private fun <R> MainActivity.vaultForm(
                     v.hues(color, resources.displayMetrics.run { minOf(widthPixels, heightPixels) } - v.dp(40)) {
                         color = it
                     },
-                    T.r("Nome e colore si leggono anche con Plancia bloccata. Restano su questo telefono."),
+                    T.r(
+                        "Nome e colore sono gli stessi su tutti i tuoi dispositivi e si leggono anche con Plancia bloccata."
+                    ),
                 ),
                 v.wide(),
             )

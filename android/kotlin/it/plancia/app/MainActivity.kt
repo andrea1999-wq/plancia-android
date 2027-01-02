@@ -202,7 +202,25 @@ class MainActivity : Activity() {
         }
         ui.post {
             synchronized(this) { drawPending = false }
-            if (!isDestroyed) redraw()
+            if (!isDestroyed) {
+                redraw()
+                agree()
+            }
+        }
+    }
+
+    private var agreeing = false
+
+    /** Another device, or this one while the vault was locked, may have given it another name or colour. */
+    private fun agree() {
+        if (agreeing || archive.state != Archive.State.UNLOCKED) return
+        val own = archive.item(LABEL)
+        if (!vaults.differ(vault, own)) return
+        agreeing = true
+        work({ vaults.agree(vault, own) }, { agreeing = false }) {
+            agreeing = false
+            // What was written is looked at once more, because the vault says when.
+            if (it != null) archive.put(it) { e -> if (e == null) refresh() } else redraw()
         }
     }
 

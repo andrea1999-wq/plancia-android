@@ -129,7 +129,7 @@ class UnlockPage(m: MainActivity) : Page(m) {
                 when {
                     !several && create -> T.r("I tuoi server, anche qui")
                     !several -> T.r("Plancia è bloccata")
-                    create -> T.r("Nuovo archivio: {0}", x.name)
+                    create -> T.r("Apri l'archivio {0}", x.name)
                     else -> T.r("{0} è bloccato", x.name)
                 },
                 25,

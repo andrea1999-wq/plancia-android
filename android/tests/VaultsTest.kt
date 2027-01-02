@@ -337,7 +337,7 @@ class VaultsTest : TestConnections("real") {
         lock()
         tap(T.r("Altri archivi"))
         // With only one there is nothing to choose from.
-        if (a.vaults.several) tap(T.r("Un altro archivio") + "…")
+        if (a.vaults.several) tap(T.r("Apri un altro archivio") + "…")
         form()[0].setText(name)
         color?.let(::tap)
     }
@@ -347,7 +347,7 @@ class VaultsTest : TestConnections("real") {
         tap(T.r("Continua"))
         until("pagina di $name") {
             a = controller.get()
-            a.vault.name == name && found(T.r("Nuovo archivio: {0}", name)) != null
+            a.vault.name == name && found(T.r("Apri l'archivio {0}", name)) != null
         }
     }
 
@@ -400,7 +400,7 @@ class VaultsTest : TestConnections("real") {
         tap("Impostazioni")
         // Only where to add one, and nothing about this one.
         assertEquals(
-            listOf("Archivi", "Un altro archivio…"),
+            listOf("Archivi", "Apri un altro archivio…"),
             seen().run { subList(indexOf("Archivi"), indexOf("Aspetto")) },
         )
         assertTrue("casa" in seen())
@@ -477,7 +477,7 @@ class VaultsTest : TestConnections("real") {
         tap("Continua")
         until("pagina") {
             a = controller.get()
-            found("Nuovo archivio: Privato") != null
+            found("Apri l'archivio Privato") != null
         }
         now()
         // So far there is nothing of it, also if the window is made again. But it is called that already.
@@ -498,7 +498,7 @@ class VaultsTest : TestConnections("real") {
         tap("Continua")
         until("pagina") {
             a = controller.get()
-            found("Nuovo archivio: Principale") != null
+            found("Apri l'archivio Principale") != null
         }
         adopt(TestDrive.uri("ufficio"), "altra")
         until("aperto") { a.archive.state == Archive.State.UNLOCKED }
@@ -526,7 +526,37 @@ class VaultsTest : TestConnections("real") {
         assertEquals(listOf("Ditta" to "verde", "Principale" to "viola"), listed())
     }
 
-    private fun sheetOpen() = "Un altro archivio…" in seen()
+    private fun sheetOpen() = "Apri un altro archivio…" in seen()
+
+    /** Name and colour travel with the vault: the newer of list and vault counts. */
+    @Test
+    fun theNameTravels() {
+        add("Lavoro")
+        val own = { a.archive.item(LABEL)?.let { it.name to it.s("color") } }
+        until("il nome nell'archivio") { own()?.first == "Lavoro" }
+        fun elsewhere(name: String, color: String) {
+            val at = System.currentTimeMillis() + 1000
+            val now = Motore.derive("altra".toByteArray(), Motore.kdf(TestDrive.file("ufficio").readText()))
+            val l = Motore.open(TestDrive.file("ufficio").readText(), now).filter { it.id != LABEL }
+            val x = JSONObject().put("id", LABEL).put("type", LABEL).put("name", name).put("color", color)
+            TestDrive.file("ufficio").writeText(Motore.seal(l + x.put("updatedAt", at), now))
+            a.syncNow(false)
+        }
+        // Renamed on the PC, with a colour of its own.
+        elsewhere("Ufficio", "#12ab34")
+        until("il nome del PC") { a.vault.name == "Ufficio" && "Ufficio" in seen() }
+        assertEquals(0xFF12AB34.toInt(), edge())
+        // What another vault is called on this phone isn't taken, and nonsense isn't a colour.
+        elsewhere("Principale", "url(x)")
+        until("letto") { own()?.first == "Principale" }
+        now()
+        assertEquals("Ufficio" to "#12ab34", a.vault.name to a.vault.color)
+        // Renamed here it goes back, as the newest.
+        Thread.sleep(1100)
+        a.vaults.edit(a.vault, "Studio", "verde")
+        a.refresh()
+        until("il nome nuovo") { own() == "Studio" to "verde" }
+    }
 
     /** The name above the servers leads to the others. Until one is chosen nothing is locked. */
     @Test
@@ -558,11 +588,11 @@ class VaultsTest : TestConnections("real") {
         assertFalse(sheetOpen())
         // But not where something has been typed.
         tap("Altri archivi")
-        tap("Un altro archivio…")
+        tap("Apri un altro archivio…")
         (front().parent as View).performClick()
         now()
         assertEquals(1, form().size)
-        assertTrue("Nuovo archivio" in seen())
+        assertTrue("Apri un altro archivio" in seen())
         a.goBack()
         enter("altra")
         assertEquals(setOf("lavoro"), names())
@@ -588,12 +618,12 @@ class VaultsTest : TestConnections("real") {
         // Another one can be added from the settings too.
         enter("altra")
         tap("Impostazioni")
-        tap("Un altro archivio…")
+        tap("Apri un altro archivio…")
         form()[0].setText("Terzo")
         tap("Continua")
         until("pagina") {
             a = controller.get()
-            found("Nuovo archivio: Terzo") != null
+            found("Apri l'archivio Terzo") != null
         }
         now()
         tap("Annulla")
@@ -645,7 +675,7 @@ class VaultsTest : TestConnections("real") {
         tap("Weiter")
         until("pagina") {
             a = controller.get()
-            found("Neuer Tresor: Arbeit") != null
+            found("Tresor „Arbeit“ öffnen") != null
         }
         assertEquals(listOf(17, 30), listOf(a.prefs.fontSize, a.prefs.lockPage))
         adopt(TestDrive.uri("ufficio"), "altra")
@@ -762,7 +792,7 @@ class VaultsTest : TestConnections("real") {
         controller.recreate()
         now()
         assertEquals("Lavoro" to "rosso", a.vault.name to a.vault.color)
-        assertTrue(a.vault.isNew && "Nuovo archivio: Lavoro" in seen())
+        assertTrue(a.vault.isNew && "Apri l'archivio Lavoro" in seen())
         assertEquals(setOf("archivio.plancia"), kept())
         adopt(TestDrive.uri("ufficio"), "altra")
         until("aperto") { a.archive.state == Archive.State.UNLOCKED }
@@ -1184,7 +1214,11 @@ class VaultsTest : TestConnections("real") {
         fun edit(n: Int) = tap("Modifica ${a.vaults.all[n].name}")
         for (n in 0..1) {
             edit(n)
-            assertNotNull(found("Nome e colore si leggono anche con Plancia bloccata. Restano su questo telefono."))
+            assertNotNull(
+                found(
+                    "Nome e colore sono gli stessi su tutti i tuoi dispositivi e si leggono anche con Plancia bloccata."
+                )
+            )
             assertEquals(if (n == 0) null else false, found("Togli dall'elenco")?.isEnabled)
             assertEquals(listOf(n == 0, n == 1), listOf(STAYS, LATER).map { it in seen() })
             tap("Annulla")
@@ -1296,7 +1330,7 @@ class VaultsTest : TestConnections("real") {
     private fun startsNew(name: String) =
         until("pagina") {
             a = controller.get()
-            found("Nuovo archivio: $name") != null
+            found("Apri l'archivio $name") != null
         }
 
     /** Its name leads back to it: nobody else gets it, and whoever wants a new one is told what is there. */
@@ -1374,7 +1408,7 @@ class VaultsTest : TestConnections("real") {
             takeOff("Lavoro")
             assertEquals(0, edge())
             tap("Impostazioni")
-            tap("Un altro archivio…")
+            tap("Apri un altro archivio…")
             form()[0].setText("Lavoro")
             bringBack()
             until("domanda") { "Aprire Lavoro?" in seen() }
@@ -1443,7 +1477,7 @@ class VaultsTest : TestConnections("real") {
         // The way to the form, and out of it.
         tap("Lavoro")
         asks()
-        tap("Un altro archivio…")
+        tap("Apri un altro archivio…")
         form()[0].setText("Terzo")
         tap("Continua")
         afterwards("Aprire Terzo?")
@@ -1478,8 +1512,8 @@ class VaultsTest : TestConnections("real") {
         free()
         // One sheet after the other, and a question that is answered, taken back, or cut off by the lock.
         tap("Lavoro")
-        tap("Un altro archivio…")
-        covered("Nuovo archivio")
+        tap("Apri un altro archivio…")
+        covered("Apri un altro archivio")
         tap("Annulla")
         free()
         a.ask(Question("prima", ok = "x") {})
@@ -2071,7 +2105,7 @@ class VaultsTest : TestConnections("real") {
             for ((what, learn) in
                 listOf<Pair<String, () -> Unit>>(
                     "remember" to { a.connections.remember(s, "SHA256:dopo") },
-                    "forget" to { a.connections.forget(s, "SHA256:prima") },
+                    "only" to { a.connections.only(s, "SHA256:dopo") },
                     "passwordAllowed" to { a.connections.passwordAllowed(s, "chiaro") },
                 )) {
                 val go = CountDownLatch(1)
@@ -2216,7 +2250,7 @@ class VaultsTest : TestConnections("real") {
         picture("rueckfrage", false)
         tap(T.r("Chiudi e apri"))
         tap(T.r("Altri archivi"))
-        tap(T.r("Un altro archivio") + "…")
+        tap(T.r("Apri un altro archivio") + "…")
         picture("dritter")
         a.vaults.remove(a.vaults.all[2], a.vault)
         // With the key of the keyboard, and the form as it was: what is refused has to be seen.
