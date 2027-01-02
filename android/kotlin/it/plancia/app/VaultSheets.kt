@@ -100,8 +100,11 @@ fun MainActivity.addVault() =
         T.r("Sul telefono si apre un archivio creato sul PC: poi scrivi la sua password e scegli il suo file."),
         T.r("Continua"),
         vaults::add,
-        ::openVault,
-    )
+    ) {
+        // One that has come back is on the list already, also if in the end it isn't opened.
+        if (!it.isNew) renew()
+        openVault(it)
+    }
 
 /** In the settings: name and colour, or off the list. */
 fun MainActivity.editVault(x: Vault, done: () -> Unit) =
@@ -110,23 +113,29 @@ fun MainActivity.editVault(x: Vault, done: () -> Unit) =
         x,
         null,
         T.r("Salva"),
-        { name, color, _ -> vaults.edit(x, name, color) },
+        { name, color, _, _ -> vaults.edit(x, name, color) },
     ) {
         done()
     }
 
-/** `x` = the one that exists already. What `save` refuses is said here, next to the name. */
+/**
+ * `x` = the one that exists already. What `save` refuses is said here, next to the name. If one taken off the list has
+ * it, the button says what the next touch does: that one comes back, and not the new one that was meant perhaps.
+ */
 private fun <R> MainActivity.vaultForm(
     title: String,
     x: Vault?,
     note: String?,
     ok: String,
-    save: (String, String, String?) -> R,
+    save: (String, String, String?, Boolean) -> R,
     done: (R) -> Unit,
 ) {
     var color = x?.color ?: vaults.freeColor()
     var busy = false
+    /** The name about which this has been said. */
+    var back: String? = null
     lateinit var name: EditText
+    lateinit var enter: TextView
     val first =
         if (x != null || vaults.several) null
         else v.field(vaults.firstName(), fill = Colors.BACKGROUND).apply { setSelectAllOnFocus(true) }
@@ -136,10 +145,15 @@ private fun <R> MainActivity.vaultForm(
             if (busy) return
             busy = true
             val (typed, other) = "${name.text}" to first?.let { "${it.text}" }
+            val sure = typed == back
             work(
-                { save(typed, color, other) },
+                { save(typed, color, other, sure) },
                 {
                     busy = false
+                    back = if (it is TakenOff) typed else null
+                    if (back != null) keyboard(false)
+                    enter.text = if (back != null) T.r("Riprendi") else ok
+                    error.setTextColor(if (back != null) Colors.TEXT else Colors.BAD)
                     error.text = it.message ?: it.javaClass.simpleName
                     error.visibility = View.VISIBLE
                 },
@@ -148,7 +162,15 @@ private fun <R> MainActivity.vaultForm(
                 done(it)
             }
         }
-        name = v.field(x?.name ?: "", placeholder = T.r("es. Lavoro, Privato"), fill = Colors.BACKGROUND)
+        name =
+            v.field(x?.name ?: "", placeholder = T.r("es. Lavoro, Privato"), fill = Colors.BACKGROUND) {
+                if (back != null) {
+                    back = null
+                    enter.text = ok
+                    error.visibility = View.GONE
+                }
+            }
+        enter = v.button(ok, Widgets.Kind.FILLED) { go() }
         for (f in listOfNotNull(name, first)) v.onImeAction(f, ::go)
         v.column(v.label(title, 19, strong = true), spacing = 16).apply {
             if (note != null) addView(v.label(note, 16, Colors.MUTED), v.wide())
@@ -170,28 +192,20 @@ private fun <R> MainActivity.vaultForm(
             if (first != null) addView(v.labelled(T.r("Nome dell'archivio che hai già"), first), v.wide())
             addView(error, v.wide())
             addView(
-                v.buttons(v.button(T.r("Annulla")) { close() }, v.button(ok, Widgets.Kind.FILLED) { go() }).apply {
-                    gravity = Gravity.END
-                },
+                v.buttons(v.button(T.r("Annulla")) { close() }, enter).apply { gravity = Gravity.END },
                 v.wide(),
             )
-            // The first one is the app's own folder, and the open one is in use.
-            if (x != null && x.id.isNotEmpty()) {
+            if (x != null) {
+                val why = vaults.stays(x, vault)
                 val off =
                     v.button(T.r("Togli dall'elenco"), Widgets.Kind.RED_TEXT) {
                         close()
                         takeOff(x)
                     }
-                val open = x.id == vault.id
-                v.setEnabled(off, !open)
-                addView(off, v.wide())
-                if (open)
-                    addView(
-                        v.label(T.r("Prima chiudi questo archivio"), 13, Colors.MUTED).apply {
-                            gravity = Gravity.CENTER
-                        },
-                        v.wide(),
-                    )
+                v.setEnabled(off, why == null)
+                // The first one never goes.
+                if (x.id.isNotEmpty()) addView(off, v.wide())
+                if (why != null) addView(v.label(why, 13, Colors.MUTED).apply { gravity = Gravity.CENTER }, v.wide())
             }
         }
     }

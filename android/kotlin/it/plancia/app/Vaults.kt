@@ -47,6 +47,14 @@ class Vault(c: Context, private val p: Preferences, @Volatile var entry: JSONObj
         get() = next?.name ?: if (id.isEmpty()) p.fileName else entry.s("file")
 }
 
+/** The name for a new vault is that of one taken off the list. */
+class TakenOff :
+    Exception(
+        T.r(
+            "Un archivio con questo nome è stato tolto dall'elenco. Puoi riprenderlo con la password che aveva, poi ricolleghi il suo file. Per un altro archivio scegli un altro nome."
+        )
+    )
+
 /**
  * The vaults of this phone, for example "Work" and "Private": only one is open at a time. `archivi.json` holds their
  * names and colours, which one was opened last and the files of the others; it appears with the second one. The same
@@ -149,12 +157,20 @@ class Vaults(private val c: Context, private val p: Preferences) {
         find { it.s("id") == v.id && !it.optBoolean("hidden") }
             ?: throw Exception(T.r("Questo archivio non è più nell'elenco"))
 
+    private fun List<JSONObject>.off(name: String) = find {
+        it.optBoolean("hidden") && it.name.lowercase() == name.lowercase()
+    }
+
+    /** `id` = whose name it will be, null = that of a new one. */
     private fun goodName(l: List<JSONObject>, id: String?, name: String): String {
         val n = name.trim().replace(Regex("\\s+"), " ")
         if (n.isEmpty() || n.codePointCount(0, n.length) > 40 || n.any(Char::isISOControl))
             throw Exception(T.r("Scrivi un nome per l'archivio, fino a 40 caratteri"))
         if (l.any { !it.optBoolean("hidden") && it.s("id") != id && it.name.lowercase() == n.lowercase() })
             throw Exception(T.r("C'è già un archivio che si chiama così"))
+        // `add` would no longer find the one that was taken off.
+        if (id != null && l.off(n) != null)
+            throw Exception(T.r("Questo nome è di un archivio tolto dall'elenco: scegline un altro"))
         return n
     }
 
@@ -184,11 +200,11 @@ class Vaults(private val c: Context, private val p: Preferences) {
     }
 
     /**
-     * With the name of one taken off the list, that one comes back. Otherwise a new one, which so far exists only here.
-     * `first` = what the first vault is called from now on: until then it was alone, and its name said nothing. That
-     * and a colour it gets together with the new one, or not at all.
+     * With the name of one taken off the list, that one comes back: `back` = the user has been told, and wants it.
+     * Otherwise a new one, which so far exists only here. `first` = what the first vault is called from now on: until
+     * then it was alone, and its name said nothing. That and a colour it gets together with the new one, or not at all.
      */
-    fun add(name: String, color: String, first: String? = null): Vault {
+    fun add(name: String, color: String, first: String? = null, back: Boolean = false): Vault {
         val l = synchronized(LOCK) { entries(read()) }
         val one = l.first { it.s("id").isEmpty() }
         if (first != null) {
@@ -197,13 +213,14 @@ class Vaults(private val c: Context, private val p: Preferences) {
         }
         val n = goodName(l, null, name)
         val given = if (first == null) null else entry("", one.name).put("color", one.s("color"))
-        val back = l.find { it.optBoolean("hidden") && it.name.lowercase() == n.lowercase() }
-        if (back != null) {
+        val off = l.off(n)
+        if (off != null) {
+            if (!back) throw TakenOff()
             change { now, _ ->
-                now.find { it.s("id") == back.s("id") }?.put("hidden", null)?.put("color", color)
+                now.find { it.s("id") == off.s("id") }?.put("hidden", null)?.put("color", color)
                 give(now, given)
             }
-            return all.find { it.id == back.s("id") } ?: throw Exception(T.r("Questo archivio non è più nell'elenco"))
+            return all.find { it.id == off.s("id") } ?: throw Exception(T.r("Questo archivio non è più nell'elenco"))
         }
         val id = ByteArray(6).also(SecureRandom()::nextBytes).joinToString("") { "%02x".format(it) }
         return Vault(c, p, entry(id, n).put("color", color).put("first", given), true)
@@ -226,12 +243,21 @@ class Vaults(private val c: Context, private val p: Preferences) {
         l.of(v).put("name", goodName(l, v.id, name)).put("color", color)
     }
 
+    /** Why this one can't be taken off the list now, or null. `open` = the one in use. */
+    fun stays(v: Vault, open: Vault) =
+        when (v.id) {
+            // Its folder is the app's own.
+            "" -> T.r("Il primo archivio resta sempre nell'elenco: lo usano anche le versioni precedenti di Plancia.")
+            open.id -> T.r("Per toglierlo dall'elenco apri prima un altro archivio.")
+            else -> null
+        }
+
     /**
      * Takes a vault off the list. Its copy on the phone stays, and its file on the drive is free again. `open` = the
      * one in use.
      */
     fun remove(v: Vault, open: Vault) {
-        if (v.id.isEmpty() || v.id == open.id) throw Exception(T.r("Prima chiudi questo archivio"))
+        stays(v, open)?.let { throw Exception(it) }
         val uri = v.uri
         change { l, _ ->
             val e = l.of(v)

@@ -312,6 +312,13 @@ class MainActivity : Activity() {
         prefs.language = code
         applyLanguage()
         stack.indices.filter { stack[it] is ServerList }.forEach { stack[it] = ServerList(this) }
+        renew()
+    }
+
+    /**
+     * The texts of the lock screen are written once: with another language or another list of vaults it is made again.
+     */
+    fun renew() {
         if (lockPage != null) showUnlock()
         refresh()
     }
@@ -340,11 +347,7 @@ class MainActivity : Activity() {
 
     fun withdraw(d: Question) {
         questions.remove(d)
-        if (shownQuestion === d) {
-            above.removeAllViews()
-            shownQuestion = null
-            sheet = null
-        }
+        if (shownQuestion === d) unveil()
         showQuestion()
     }
 
@@ -354,19 +357,13 @@ class MainActivity : Activity() {
     private fun showQuestion() {
         val unlocked = archive.state == Archive.State.UNLOCKED
         // The sheets of the lock screen, such as the languages, stay.
-        if (!unlocked && shownQuestion is Question) {
-            above.removeAllViews()
-            shownQuestion = null
-            sheet = null
-        }
+        if (!unlocked && shownQuestion is Question) unveil()
         val d = questions.firstOrNull()
         if (d == null || !unlocked || shownQuestion != null) return
         shownQuestion = d
         fun finish(r: List<String>?) {
             questions.remove(d)
-            above.removeAllViews()
-            shownQuestion = null
-            sheet = null
+            unveil()
             keyboard(false)
             d.outcome(r)
             showQuestion()
@@ -410,6 +407,9 @@ class MainActivity : Activity() {
                 isClickable = true
                 inside.setPadding(v.dp(20), v.dp(22), v.dp(20), v.dp(22))
                 addView(inside)
+                // A screen reader says its title as soon as it is there.
+                if (Build.VERSION.SDK_INT >= 28)
+                    accessibilityPaneTitle = ((inside as? ViewGroup)?.getChildAt(0) as? TextView)?.text
             }
         above.removeAllViews()
         above.addView(
@@ -419,7 +419,16 @@ class MainActivity : Activity() {
                 addView(f, FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM).apply { topMargin = v.dp(40) })
             }
         )
+        // What is covered can't be touched, and a screen reader must not get there either.
+        below.importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
         sheet = onDismiss
+    }
+
+    private fun unveil() {
+        above.removeAllViews()
+        below.importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_AUTO
+        shownQuestion = null
+        sheet = null
     }
 
     /**
@@ -430,11 +439,10 @@ class MainActivity : Activity() {
         val flag = Any()
         val dismiss = {
             if (shownQuestion === flag) {
-                above.removeAllViews()
-                shownQuestion = null
-                sheet = null
+                unveil()
                 keyboard(false)
-                showQuestion()
+                // A question that waits comes after what the same touch opens: that isn't offered a second time.
+                ui.post(::showQuestion)
             }
         }
         val d = perform(dismiss)

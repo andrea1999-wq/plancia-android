@@ -199,7 +199,7 @@ class SettingsPage(m: MainActivity) : Page(m) {
     private fun vaultRow(x: Vault): View {
         val open = x.id == m.vault.id
         val names = v.column(v.label(x.name, 16, rows = 3)).apply { layoutParams = v.fillRest() }
-        val edit = v.iconButton("edit", T.r("Modifica {0}", x.name), side = 17) { m.editVault(x) { refresh() } }
+        val edit = v.iconButton("edit", T.r("Modifica {0}", x.name), side = 17) { m.editVault(x) { m.refresh() } }
         if (open) {
             names.addView(v.label(T.r("Aperto adesso"), 13, Colors.MUTED, rows = 1))
             return settingRow(v.spot(x), names, edit)

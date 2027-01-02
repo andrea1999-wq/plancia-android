@@ -518,7 +518,7 @@ class VaultsTest : TestConnections("real") {
         assertEquals("Lavoro", "${form()[1].text}")
         form()[1].setText("Ditta")
         tap("Viola")
-        tap("Continua")
+        bringBack()
         until("tornato") {
             a = controller.get()
             found("Principale è bloccato") != null
@@ -1180,16 +1180,19 @@ class VaultsTest : TestConnections("real") {
             "${seen()}",
             listOf("Archivi", "Principale", "Lavoro", "Aperto adesso", "Apri").all { it in seen() },
         )
-        // The first one can't be taken away, and the one in use not now: that is said.
+        // The first one can't be taken away, and the one in use not now: that is said, and how it can be done.
         fun edit(n: Int) = tap("Modifica ${a.vaults.all[n].name}")
         for (n in 0..1) {
             edit(n)
             assertNotNull(found("Nome e colore si leggono anche con Plancia bloccata. Restano su questo telefono."))
             assertEquals(if (n == 0) null else false, found("Togli dall'elenco")?.isEnabled)
-            assertEquals(n == 1, "Prima chiudi questo archivio" in seen())
+            assertEquals(listOf(n == 0, n == 1), listOf(STAYS, LATER).map { it in seen() })
             tap("Annulla")
         }
-        for (x in a.vaults.all) assertThrows(Exception::class.java) { a.vaults.remove(x, a.vault) }
+        for ((x, says) in a.vaults.all.zip(listOf(STAYS, LATER))) assertEquals(
+            says,
+            assertThrows(Exception::class.java) { a.vaults.remove(x, a.vault) }.message,
+        )
         edit(0)
         fields().last().setText(" Casa   mia ")
         tap("Viola")
@@ -1210,7 +1213,7 @@ class VaultsTest : TestConnections("real") {
         enter("prova")
         tap("Impostazioni")
         edit(1)
-        assertTrue(found("Togli dall'elenco")!!.isEnabled && "Prima chiudi questo archivio" !in seen())
+        assertTrue(found("Togli dall'elenco")!!.isEnabled && LATER !in seen())
         tap("Togli dall'elenco")
         tap("Annulla")
         assertTrue("Ufficio" in seen())
@@ -1227,7 +1230,7 @@ class VaultsTest : TestConnections("real") {
         assertTrue("${seen()}", "Plancia è bloccata" in seen())
         // With the same name it is back, with its password and without its file on the drive.
         name("UFFICIO", "Blu")
-        tap("Continua")
+        bringBack()
         until("tornato") {
             a = controller.get()
             a.vault.id == id && found("Ufficio è bloccato") != null
@@ -1257,7 +1260,7 @@ class VaultsTest : TestConnections("real") {
             return a.vault.uri
         }
         lock()
-        val back = a.vaults.add("Ufficio", "")
+        val back = a.vaults.add("Ufficio", "", back = true)
         assertEquals(id, back.id)
         enter("altra")
         assertEquals("${TestDrive.uri("ufficio")}", again())
@@ -1274,6 +1277,227 @@ class VaultsTest : TestConnections("real") {
         a.syncNow(false)
         until("rifiutato") { a.archive.message.startsWith("In questo file c'è l'archivio \"Altro\"") }
         assertEquals("" to both, a.vault.uri to held())
+    }
+
+    /** In the form, with the name of one taken off the list: the first touch only says so. */
+    private fun bringBack() {
+        tap("Continua")
+        until("detto") { found("Riprendi") != null }
+        assertTrue("${seen()}", OFF in seen() && "Continua" !in seen())
+        tap("Riprendi")
+    }
+
+    private fun takeOff(name: String) {
+        a.vaults.remove(a.vaults.all.first { it.name == name }, a.vault)
+        a.refresh()
+        now()
+    }
+
+    private fun startsNew(name: String) =
+        until("pagina") {
+            a = controller.get()
+            found("Nuovo archivio: $name") != null
+        }
+
+    /** Its name leads back to it: nobody else gets it, and whoever wants a new one is told what is there. */
+    @Test
+    fun theOneTakenOff() {
+        add("Lavoro")
+        val id = a.vault.id
+        TestDrive.file("terzo").writeText(sealed("terza", session("terzo")))
+        add("Terzo", "terzo", "terza")
+        goTo("Principale")
+        enter("prova")
+        takeOff("Lavoro")
+        // For the others, as on the PC.
+        val reserved = "Questo nome è di un archivio tolto dall'elenco: scegline un altro"
+        for (x in a.vaults.all) assertEquals(
+            reserved,
+            assertThrows(Exception::class.java) { a.vaults.edit(x, " LAVORO ", "") }.message,
+        )
+        assertEquals(listOf("Principale", "Terzo"), a.vaults.all.map { it.name })
+        takeOff("Terzo")
+        // Nor for the one that so far had none.
+        name("Nuovo")
+        form()[1].setText("lavoro")
+        tap("Continua")
+        until("rifiutato") { reserved in seen() }
+        assertTrue("Continua" in seen())
+        // For a new one it is said, and nothing has happened yet.
+        form()[1].setText("Casa")
+        form()[0].setText("lavoro")
+        val before = list.readText()
+        tap("Continua")
+        until("detto") { found("Riprendi") != null }
+        assertTrue("${seen()}", OFF in seen() && "Continua" !in seen())
+        assertEquals(before to false, list.readText() to a.vaults.several)
+        // With another name it is a new one after all, and one that is off too is another question.
+        form()[0].setText("Terzo")
+        assertTrue("${seen()}", OFF !in seen() && "Riprendi" !in seen())
+        tap("Continua")
+        until("detto") { found("Riprendi") != null }
+        // What has been said about one name doesn't count for what is typed while it is being looked up.
+        form()[0].setText("lavoro")
+        found("Continua")!!.performClick()
+        form()[0].setText("Terzo")
+        until("detto") { found("Riprendi") != null }
+        tap("Riprendi")
+        now()
+        assertEquals(before to true, list.readText() to (OFF in seen()))
+        form()[0].setText("Lavoro 2")
+        tap("Continua")
+        startsNew("Lavoro 2")
+        now()
+        tap("Annulla")
+        assertEquals(before, list.readText())
+        // And on purpose.
+        name("Lavoro")
+        form()[1].setText("Casa")
+        bringBack()
+        until("tornato") {
+            a = controller.get()
+            found("Lavoro è bloccato") != null
+        }
+        assertEquals(id to listOf("Casa", "Lavoro"), a.vault.id to a.vaults.all.map { it.name })
+        enter("altra")
+        assertEquals(setOf("lavoro"), names())
+    }
+
+    /** It is on the list again, but something is connected and it isn't opened now: that is seen at once. */
+    @Test
+    fun backButNotNow() {
+        add("Lavoro")
+        goTo("Principale")
+        enter("prova")
+        a.connections.markAlive("x")
+        for ((n, leave) in listOf({ tap("Annulla") }, { a.goBack() }).withIndex()) {
+            takeOff("Lavoro")
+            assertEquals(0, edge())
+            tap("Impostazioni")
+            tap("Un altro archivio…")
+            form()[0].setText("Lavoro")
+            bringBack()
+            until("domanda") { "Aprire Lavoro?" in seen() }
+            leave()
+            now()
+            assertTrue("$n ${seen()}", listOf("Aperto adesso", "Lavoro", "Apri").all { it in seen() })
+            assertEquals(a.vaultHue to a.vaultHue, edge() to hue(a.vault.color))
+            a.goBack()
+            now()
+        }
+        // On the lock screen too, where the names appear only now.
+        takeOff("Lavoro")
+        lock()
+        assertTrue("${seen()}", "Plancia è bloccata" in seen())
+        tap("Altri archivi")
+        form()[0].setText("Lavoro")
+        bringBack()
+        until("domanda") { "Aprire Lavoro?" in seen() }
+        tap("Annulla")
+        assertTrue("${seen()}", "Principale è bloccato" in seen())
+        tap("Altri archivi")
+        assertTrue("${seen()}", "Lavoro" in seen())
+    }
+
+    /** The line on top shows the new colour as soon as it is saved, and not only after the next lock. */
+    @Test
+    fun anotherColour() {
+        add("Lavoro")
+        tap("Impostazioni")
+        for ((name, c) in listOf("Rosso" to hue("rosso"), "Nessuno" to 0, "Viola" to hue("viola"))) {
+            tap("Modifica Lavoro")
+            tap(name)
+            tap("Salva")
+            until("salvato") { "Colore" !in seen() }
+            now()
+            assertEquals(name, c, edge())
+        }
+        a.goBack()
+        now()
+        assertEquals(hue("viola"), edge())
+    }
+
+    /**
+     * A connection asks something while a vault is being chosen: the choice counts, and the question comes after it.
+     */
+    @Test
+    fun askedMeanwhile() {
+        add("Lavoro")
+        a.connections.markAlive("x")
+        idle()
+        screen()
+        fun asks() = a.ask(Question("Mi fido?", ok = "Sì") {})
+        fun afterwards(asked: String) {
+            until("domanda") { asked in seen() }
+            assertFalse("${seen()}", "Mi fido?" in seen())
+            tap("Annulla")
+            assertTrue("${seen()}", "Mi fido?" in seen())
+            tap("Sì")
+            assertEquals(emptyList<Question>(), waiting)
+        }
+        tap("Lavoro")
+        asks()
+        assertTrue(sheetOpen())
+        tap("Principale")
+        afterwards("Aprire Principale?")
+        // The way to the form, and out of it.
+        tap("Lavoro")
+        asks()
+        tap("Un altro archivio…")
+        form()[0].setText("Terzo")
+        tap("Continua")
+        afterwards("Aprire Terzo?")
+        // Nothing chosen: then it is its turn at once.
+        tap("Lavoro")
+        asks()
+        a.goBack()
+        now()
+        assertTrue("${seen()}", "Mi fido?" in seen())
+    }
+
+    /** With a screen reader nobody gets behind a sheet or a question, and its title is said. */
+    @Test
+    fun behindTheSheet() {
+        add("Lavoro")
+        screen()
+        fun part(n: String) =
+            MainActivity::class.java.getDeclaredField(n).run {
+                isAccessible = true
+                get(a) as View
+            }
+        fun behind() = views(part("below")).count { it.isShown && it.isClickable && it.isImportantForAccessibility }
+        fun title() =
+            views(part("above")).filterIsInstance<ScrollView>().firstOrNull()?.accessibilityPaneTitle?.toString()
+        fun covered(t: String) = assertEquals(t to 0, title() to behind())
+        fun free() = assertTrue("${title()} ${behind()}", title() == null && behind() > 3)
+        free()
+        tap("Lavoro")
+        covered("Altri archivi")
+        a.goBack()
+        now()
+        free()
+        // One sheet after the other, and a question that is answered, taken back, or cut off by the lock.
+        tap("Lavoro")
+        tap("Un altro archivio…")
+        covered("Nuovo archivio")
+        tap("Annulla")
+        free()
+        a.ask(Question("prima", ok = "x") {})
+        now()
+        covered("prima")
+        tap("x")
+        free()
+        val q = Question("seconda", ok = "x") {}
+        a.ask(q)
+        now()
+        covered("seconda")
+        a.withdraw(q)
+        now()
+        free()
+        a.ask(q)
+        now()
+        lock()
+        assertTrue("${behind()}", title() == null && behind() > 1)
     }
 
     /** The same as `damaged_list`, `which_one_opens` and `names` in src-tauri/src/vaults.rs. */
@@ -1994,6 +2218,12 @@ class VaultsTest : TestConnections("real") {
         tap(T.r("Altri archivi"))
         tap(T.r("Un altro archivio") + "…")
         picture("dritter")
+        a.vaults.remove(a.vaults.all[2], a.vault)
+        form()[0].setText("Verein")
+        tap(T.r("Continua"))
+        until("detto") { found(T.r("Riprendi")) != null }
+        front().scrollTo(0, 100000)
+        picture("zurueckholen")
         a.goBack()
         a.goTo(a.vaults.all.last())
         now()
@@ -2032,4 +2262,12 @@ class VaultsTest : TestConnections("real") {
     @Test @Config(qualifiers = "de-w320dp-h568dp-xhdpi", fontScale = 1.5f) fun withLargeLetters() = pictures("gross")
 
     @Test @Config(qualifiers = "de-w851dp-h393dp-land-xhdpi") fun onItsSide() = pictures("quer")
+
+    private companion object {
+        const val STAYS =
+            "Il primo archivio resta sempre nell'elenco: lo usano anche le versioni precedenti di Plancia."
+        const val LATER = "Per toglierlo dall'elenco apri prima un altro archivio."
+        const val OFF =
+            "Un archivio con questo nome è stato tolto dall'elenco. Puoi riprenderlo con la password che aveva, poi ricolleghi il suo file. Per un altro archivio scegli un altro nome."
+    }
 }
