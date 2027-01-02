@@ -2219,9 +2219,20 @@ class VaultsTest : TestConnections("real") {
         tap(T.r("Un altro archivio") + "…")
         picture("dritter")
         a.vaults.remove(a.vaults.all[2], a.vault)
-        form()[0].setText("Verein")
-        tap(T.r("Continua"))
-        until("detto") { found(T.r("Riprendi")) != null }
+        // With the key of the keyboard, and the form as it was: what is refused has to be seen.
+        for ((typed, says) in listOf("arbeit" to T.r("C'è già un archivio che si chiama così"), "Verein" to T.r(OFF))) {
+            front().scrollTo(0, 0)
+            form()[0].setText(typed)
+            form()[0].onEditorAction(android.view.inputmethod.EditorInfo.IME_ACTION_DONE)
+            until("detto") { says in seen() }
+            now()
+            val x = found(says)!!
+            val r = android.graphics.Rect()
+            assertTrue(
+                says,
+                x.getGlobalVisibleRect(r) && r.height() == x.height && r.bottom <= a.window.decorView.height,
+            )
+        }
         front().scrollTo(0, 100000)
         picture("zurueckholen")
         a.goBack()

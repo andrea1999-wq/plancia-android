@@ -1,5 +1,6 @@
 package it.plancia.app
 
+import android.graphics.Rect
 import android.view.*
 import android.widget.*
 
@@ -156,6 +157,8 @@ private fun <R> MainActivity.vaultForm(
                     error.setTextColor(if (back != null) Colors.TEXT else Colors.BAD)
                     error.text = it.message ?: it.javaClass.simpleName
                     error.visibility = View.VISIBLE
+                    // Behind the keyboard, or with large letters, it would seem that nothing has happened.
+                    error.post { error.requestRectangleOnScreen(Rect(0, 0, error.width, error.height), true) }
                 },
             ) {
                 close()
