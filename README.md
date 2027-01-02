@@ -30,6 +30,8 @@ You need [Plancia on a PC](https://github.com/andrea1999-wq/plancia-windows#inst
 1. **[Download the APK](https://github.com/andrea1999-wq/plancia-android/releases/latest)** and allow your browser to install apps.
 1. Open it, type the main password of the PC and pick `archivio.plancia` from that drive.
 
+Releases built on GitHub carry a proof that the file comes from this public code. To check one, use the [GitHub CLI](https://cli.github.com): `gh attestation verify FILE -R andrea1999-wq/plancia-android`. If it finds nothing, that release was built on the author's PC.
+
 | The family | |
 |---|---|
 | [plancia-windows](https://github.com/andrea1999-wq/plancia-windows) | the program for Windows and Linux · [download](https://github.com/andrea1999-wq/plancia-windows/releases/latest) |
@@ -116,6 +118,8 @@ Prima serve [Plancia su un PC](https://github.com/andrea1999-wq/plancia-windows#
 1. Sul PC tieni l'archivio su un drive che il telefono raggiunge (Google Drive, OneDrive, Dropbox, Nextcloud, kDrive…).
 1. **[Scarica l'APK](https://github.com/andrea1999-wq/plancia-android/releases/latest)** e permetti al browser di installare app.
 1. Aprila, scrivi la password principale del PC e scegli `archivio.plancia` da quel drive.
+
+Le versioni compilate su GitHub portano la prova che il file viene da questo codice pubblico. Per controllarne una c'è la [GitHub CLI](https://cli.github.com): `gh attestation verify FILE -R andrea1999-wq/plancia-android`. Se non trova niente, quella versione è stata compilata sul PC dell'autore.
 
 | La famiglia | |
 |---|---|
